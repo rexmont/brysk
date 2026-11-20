@@ -259,6 +259,9 @@ struct Cols {
     commit: [bool; 4],
 }
 
+/// The Name column's index for the column drag (the other columns are 0..11, see `col_widths`).
+const NAME_COL: usize = 11;
+
 /// Drag payload of a details-header column edge.
 #[derive(Clone)]
 struct ColumnResize;
@@ -412,6 +415,10 @@ pub struct FolderView {
     /// Column resize in progress: (column, mouse x at start, width at start), live widths.
     col_drag: Option<(usize, f32, f32)>,
     col_live: Option<[f32; 11]>,
+    /// The Name column's width while a divider is dragged (`NAME_COL`), before it is saved.
+    name_live: Option<f32>,
+    /// At the start of a column drag: the Name column's width and the room left over at the right end.
+    drag_room: (f32, f32),
     /// The columns dragged since the last save, one bit each: only these get a stored width (the others stay automatic).
     col_dragged: u16,
     col_save_gen: u64,
@@ -608,6 +615,8 @@ impl FolderView {
             grid_size: DEFAULT_GRID_SIZE,
             row_size: DEFAULT_ROW_SIZE,
             col_drag: None,
+            name_live: None,
+            drag_room: (0., 0.),
             col_live: None,
             col_dragged: 0,
             col_save_gen: 0,
@@ -3423,6 +3432,20 @@ impl FolderView {
         })
     }
 
+    /// The Name column's width when it has one (a divider was dragged: the columns stand from the left, the room left over is at the
+    /// right end, as in Explorer); `None` while it takes what the other columns leave.
+    fn name_fixed(&self, cx: &App) -> Option<f32> {
+        self.name_live.or_else(|| {
+            let w = cx.global::<crate::settings::Settings>().columns.name_width;
+            (w > 0).then_some(f32::from(w))
+        })
+    }
+
+    /// The width the Name column has now (what it is given, or what the other columns leave it).
+    fn name_now(&self, cx: &App) -> f32 {
+        self.name_fixed(cx).unwrap_or_else(|| 180. + self.spare_width(cx))
+    }
+
     /// Which Details columns show: the ones turned on that make sense here (git inside a
     /// repository, sync with cloud files, location in search), then as many as fit the pane
     /// in priority order — the name column keeps at least 180 px.
@@ -3441,7 +3464,7 @@ impl FolderView {
         };
         let w = self.col_widths(cx);
         // the property columns the user added are placed first: the fixed columns share what is left
-        let mut free = f32::from(self.content_width) - 180. - 24. - self.gutter() - self.props_used_width(cx);
+        let mut free = f32::from(self.content_width) - self.name_fixed(cx).unwrap_or(180.) - 24. - self.gutter() - self.props_used_width(cx);
         let mut take = |want: bool, width: f32| -> bool {
             if want && width <= free {
                 free -= width;
@@ -3485,33 +3508,50 @@ impl FolderView {
                 used += w[7 + i];
             }
         }
-        (f32::from(self.content_width) - 180. - 24. - self.gutter() - used).max(0.)
+        (f32::from(self.content_width) - self.name_fixed(cx).unwrap_or(180.) - 24. - self.gutter() - used).max(0.)
     }
 
     fn render_header(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let w = self.col_widths(cx);
         let search = self.is_search();
-        // drag handle on a column's left edge: dragging left widens it (the name column gives way)
+        // The drag handle on a column's RIGHT edge sizes that column and moves the ones after it, as in Explorer (issue 135: "Dragging
+        // will adjust the width of the left column, while moving the ones to the right together. Double-clicking will auto adjust the
+        // left column width"). The Name column has one too (`NAME_COL`).
+        // (inside the column, with the line at its edge: the part of a handle that reached into the next column lay under that
+        // column's header, which takes the press)
         let handle = |ix: usize, cx: &mut Context<Self>| {
             div()
                 .id(("col-resize", ix))
                 .absolute()
-                .left(px(-4.))
+                .right_0()
                 .top_0()
                 .h_full()
                 .w(px(8.))
+                .flex()
+                .justify_end()
                 .cursor_col_resize()
-                .child(div().mx_auto().w(px(1.)).h_full().bg(p.divider))
+                .child(div().w(px(1.)).h_full().bg(p.divider))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
                         if ev.click_count >= 2 {
-                            // a double click on the edge gives the column its own width back (as Explorer fits a column there)
-                            this.reset_col_width(ix, cx);
+                            // a double click on the edge fits the column to its content (as Explorer does)
+                            if ix == NAME_COL {
+                                this.fit_name_col(window, cx);
+                            } else {
+                                this.reset_col_width(ix, cx);
+                            }
                             return;
                         }
-                        let cur = this.col_widths(cx)[ix];
+                        // from the first drag on, the Name column keeps its width and the columns stand from the left: a column that
+                        // grows then pushes the ones after it instead of eating into the names
+                        let name = this.name_now(cx).round();
+                        if this.name_fixed(cx).is_none() {
+                            this.name_live = Some(name);
+                        }
+                        let cur = if ix == NAME_COL { name } else { this.col_widths(cx)[ix] };
+                        this.drag_room = (name, this.spare_width(cx));
                         this.col_drag = Some((ix, f32::from(ev.position.x), cur));
                     }),
                 )
@@ -3567,19 +3607,31 @@ impl FolderView {
             .border_color(p.divider)
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ColumnResize>, _, cx| {
                 let Some((ix, sx, sw)) = this.col_drag else { return };
-                let mut w = this.col_widths(cx);
-                // no wider than the room left: a column that no longer fits is hidden, so
-                // widening one would make it (or its neighbour) vanish under the pointer
-                let most = (w[ix] + this.spare_width(cx)).clamp(w[ix].min(600.), 600.);
-                w[ix] = (sw - (f32::from(e.event.position.x) - sx)).clamp(70., most.max(70.)).round();
-                this.col_live = Some(w);
-                this.col_dragged |= 1 << ix;
+                let dx = f32::from(e.event.position.x) - sx;
+                // no wider than the room left at the right end: a column that no longer fits is hidden, so widening one past it would
+                // make the last one vanish under the pointer
+                let (name0, spare0) = this.drag_room;
+                if ix == NAME_COL {
+                    // the Name column may take the whole width: the columns that no longer fit after it are hidden, as in a narrow
+                    // window (Explorer scrolls sideways instead; this list has no sideways scrolling)
+                    let most = f32::from(this.content_width) - 24. - this.gutter() - this.props_used_width(cx);
+                    this.name_live = Some((sw + dx).clamp(120., most.max(120.)).round());
+                } else {
+                    let mut w = this.col_widths(cx);
+                    // into the room at the right end first, then the Name column gives way, down to 180 px
+                    let most = (sw + spare0 + (name0 - 180.).max(0.)).clamp(sw.min(600.), 600.);
+                    w[ix] = (sw + dx).clamp(70., most.max(70.)).round();
+                    let past = (w[ix] - sw - spare0).max(0.);
+                    this.name_live = Some((name0 - past).max(180.).min(name0).round());
+                    this.col_live = Some(w);
+                    this.col_dragged |= 1 << ix;
+                }
                 this.schedule_col_save(cx);
                 cx.notify();
             }))
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<prop_cols::PropResize>, _, cx| this.props_drag_move(e, cx)))
             .on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &MouseDownEvent, window, cx| this.show_header_menu(ev.position, window, cx)))
-            .child(col("h-name", t!("Ad"), SortKey::Name, None, false, cx))
+            .child(col("h-name", t!("Ad"), SortKey::Name, self.name_fixed(cx).map(px), false, cx).relative().child(handle(NAME_COL, cx)))
             .children(show_tags.then(|| self.sortx_header("h-tags", t!("Dosya etiketi"), w[4], SortKey::Tag, p, cx).child(handle(4, cx))))
             .children(show_git.then(|| plain("h-git", t!("Git durumu"), w[5]).child(handle(5, cx))))
             .children(show_sync.then(|| self.sortx_header("h-sync", t!("Eşitleme durumu"), w[6], SortKey::Sync, p, cx).child(handle(6, cx))))
@@ -3600,6 +3652,8 @@ impl FolderView {
             }))
             .children(vis.size.then(|| col("h-size", t!("Boyut"), SortKey::Size, Some(px(w[3])), true, cx).relative().child(handle(3, cx))))
             .children(self.props_header_cells(p, cx))
+            // (the room left over, once the Name column has a width of its own)
+            .when(self.name_fixed(cx).is_some(), |d| d.child(div().flex_1()))
     }
 
     fn store_col_width(c: &mut crate::settings::ColumnPrefs, ix: usize, width: u16) {
@@ -3608,6 +3662,30 @@ impl FolderView {
             4..=6 => c.extra_widths[ix - 4] = width,
             _ => c.git_widths[(ix - 7).min(3)] = width,
         }
+    }
+
+    /// A double click on the Name column's right edge: as wide as the longest name shown (its icon and padding included), within the
+    /// room there is; the other columns keep their widths.
+    fn fit_name_col(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.col_drag = None;
+        let style = window.text_style();
+        let size = style.font_size.to_pixels(window.rem_size());
+        // (the longest names by their letters: measuring every one of 100 000 would hold the frame)
+        let mut names: Vec<&str> = self.visible.iter().filter_map(|&i| self.entries.get(i as usize)).map(|e| e.name.as_ref()).collect();
+        names.sort_by_key(|n| std::cmp::Reverse(n.chars().count()));
+        let widest = names
+            .iter()
+            .take(400)
+            .map(|n| f32::from(window.text_system().layout_line(n, size, &[style.to_run(n.len())], None).width))
+            .fold(0., f32::max);
+        let checkbox = if cx.global::<crate::settings::Settings>().show_checkboxes { 24. } else { 0. };
+        // icon 16 + gap 8 + the cell's padding 16, and a little air
+        let want = (widest + 16. + 8. + 16. + checkbox + 12.).round();
+        let most = self.name_now(cx) + self.spare_width(cx);
+        let w = want.clamp(120., most.max(120.));
+        self.name_live = None;
+        crate::settings::update(cx, |s| s.columns.name_width = w as u16);
+        cx.notify();
     }
 
     /// The column at `ix` gets its stock width again, which for most columns means "as wide as its content" (`auto_cols.rs`).
@@ -3636,6 +3714,10 @@ impl FolderView {
             let _ = this.update(cx, |v, cx| {
                 if v.col_save_gen != generation {
                     return;
+                }
+                if let Some(n) = v.name_live.take() {
+                    v.col_drag = None;
+                    crate::settings::update(cx, |s| s.columns.name_width = n.round().clamp(120., 4000.) as u16);
                 }
                 if let Some(w) = v.col_live.take() {
                     v.col_drag = None;
@@ -3674,6 +3756,7 @@ impl FolderView {
         let show_size = vis.size;
         let type_w = self.type_col_w(cx);
         let cw = self.col_widths(cx);
+        let name_w = self.name_fixed(cx);
         let grouped = self.grouped();
         let row_h = self.row_h();
         let (col_tags, col_git, col_sync) = (vis.tags, vis.git, vis.sync);
@@ -3946,8 +4029,10 @@ impl FolderView {
                 )
                 .child(
                     h_flex()
-                        .flex_1()
-                        .min_w(px(120.))
+                        .map(|d| match name_w {
+                            Some(w) => d.w(px(w)).flex_shrink_0(),
+                            None => d.flex_1().min_w(px(120.)),
+                        })
                         .px_2()
                         .gap_2()
                         .items_center()
@@ -4074,6 +4159,7 @@ impl FolderView {
                     row.child(cell)
                 })
                 .children(prop_cells)
+                .when(name_w.is_some(), |row| row.child(div().flex_1()))
                 // Settings → "Select files and folders on hover"
                 .when(hover_select, |row| {
                     row.on_hover(cx.listener(move |this, on: &bool, _, cx| {

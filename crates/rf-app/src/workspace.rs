@@ -3979,6 +3979,12 @@ fn expand_env(s: &str) -> String {
     if let Some(r) = crate::aliases::resolve(s) {
         return r;
     }
+    // "~/Downloads": the user's folder, as in a shell (issue 212). Windows sets USERPROFILE, macOS and
+    // other Unix systems HOME.
+    let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).ok();
+    if let Some(r) = home.and_then(|home| rf_core::addrcmd::expand_home(s, &home)) {
+        return r;
+    }
     let mut out = String::new();
     let mut rest = s;
     while let Some(start) = rest.find('%') {

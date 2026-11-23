@@ -100,6 +100,7 @@ mod quick_search;
 mod run_names;
 #[cfg(windows)]
 mod settings_rows;
+mod search_kinds;
 mod search_pipe;
 mod hotkey_field;
 mod recycle_settings_view;

@@ -265,8 +265,12 @@ impl Index {
     }
 
     fn search(&self, pattern: &str, under: &Path, include_hidden: bool, max: usize) -> Vec<PathBuf> {
-        let pat = fold(pattern);
-        let glob = pattern.contains('*') || pattern.contains('?');
+        // "kind:video" and "ext:pdf" (see `rf_core::namefilter`): the words beside them name the
+        // file, as a substring or a glob.
+        let filter = rf_core::namefilter::has_ext_word(pattern).then(|| rf_core::namefilter::parse(pattern));
+        let text = filter.as_ref().map_or(pattern, |f| f.name.as_str());
+        let pat = fold(text);
+        let glob = text.contains('*') || text.contains('?');
         let spec: Vec<char> = if glob { pat.chars().collect() } else { Vec::new() };
         let ascii: Option<Vec<u8>> = glob.then(|| spec.iter().all(|c| c.is_ascii()).then(|| spec.iter().map(|&c| c as u8).collect())).flatten();
         let mut out = Vec::new();
@@ -275,11 +279,12 @@ impl Index {
             if !include_hidden && name.starts_with('.') {
                 continue;
             }
-            let matched = if glob { glob_match_str(&spec, ascii.as_deref(), name) } else { name.contains(&pat) };
+            let orig = self.name_of(id);
+            let matched = filter.as_ref().is_none_or(|f| f.ext_ok(orig))
+                && if glob { glob_match_str(&spec, ascii.as_deref(), name) } else { name.contains(&pat) };
             if !matched {
                 continue;
             }
-            let orig = self.name_of(id);
             let mut rec = self.names[id as usize].head;
             while rec != NO_REC {
                 let r = &self.recs[rec as usize];

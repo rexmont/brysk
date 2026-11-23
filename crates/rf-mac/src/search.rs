@@ -38,6 +38,9 @@ struct Matcher {
     /// name walked).
     ascii_glob: Option<Vec<u8>>,
     needle: String,
+    /// `ext:`/`kind:` words in the pattern (see `rf_core::namefilter`): the extension must be one
+    /// of those, and the name matches what the other words ask.
+    filter: Option<rf_core::namefilter::NameFilter>,
 }
 
 /// Case folding for matching, with the Turkish letters as the plain ones a keyboard without
@@ -71,19 +74,24 @@ fn fold(s: &str) -> String {
 
 impl Matcher {
     fn new(p: &str) -> Matcher {
-        let p = fold(p.trim());
+        let filter = rf_core::namefilter::has_ext_word(p).then(|| rf_core::namefilter::parse(p));
+        let text = filter.as_ref().map_or(p, |f| f.name.as_str());
+        let p = fold(text.trim());
         if p.contains('*') || p.contains('?') {
             let glob: Vec<char> = p.chars().collect();
             let ascii_glob = glob.iter().all(|c| c.is_ascii()).then(|| glob.iter().map(|&c| c as u8).collect());
-            Matcher { glob: Some(glob), ascii_glob, needle: String::new() }
+            Matcher { glob: Some(glob), ascii_glob, needle: String::new(), filter }
         } else {
-            Matcher { glob: None, ascii_glob: None, needle: p }
+            Matcher { glob: None, ascii_glob: None, needle: p, filter }
         }
     }
 
     /// Whether `name` matches. `folded` and `chars` are scratch buffers the walker reuses, so a
     /// folder of a hundred thousand names costs no allocation for the ones that don't match.
     fn hit(&self, name: &str, folded: &mut String, chars: &mut Vec<char>) -> bool {
+        if self.filter.as_ref().is_some_and(|f| !f.ext_ok(name)) {
+            return false;
+        }
         fold_into(name, folded);
         match &self.glob {
             Some(g) => {
@@ -262,5 +270,16 @@ mod tests {
         // non-ASCII names keep character semantics for `?`
         assert!(hit("?本語.txt", "日本語.txt"));
         assert!(!hit("?語.txt", "日本語.txt"));
+    }
+
+    #[test]
+    fn an_extension_filter_asks_for_the_extension_and_the_words_beside_it() {
+        assert!(hit("ext:pdf", "Rapor.PDF"));
+        assert!(!hit("ext:pdf", "Rapor.txt"));
+        assert!(hit("notes ext:txt,md", "notes.md"));
+        assert!(!hit("notes ext:txt", "other.txt"));
+        assert!(hit("ext:pdf report_*", "report_2026.pdf"), "an extension list beside a glob");
+        assert!(!hit("ext:pdf report_*", "report_2026.txt"));
+        assert!(!hit("ext:pdf report_*", "notes.pdf"));
     }
 }

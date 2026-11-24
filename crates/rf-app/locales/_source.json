@@ -11662,5 +11662,11 @@
   "key": "Finder'da Göster",
   "tr": "Finder'da Göster",
   "en": "Show in Finder"
+ },
+ {
+  "id": "145a4b30",
+  "key": "{t} kaldı",
+  "tr": "{t} kaldı",
+  "en": "{t} left"
  }
 ]

@@ -424,21 +424,27 @@ impl ImageCache {
     /// Small shell icon for a row. Generic types are cached per extension, plain folders once; a folder that can have an icon of its
     /// own (`folder_has_own_icon`) is asked for it, like a program or a shortcut.
     pub fn icon(&mut self, dir: &Path, e: &Entry, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+        self.icon_sized(dir, e, ICON_PX, cx)
+    }
+
+    /// [`icon`](Self::icon) at the pixels a tile really has on this screen: a 32 px list icon stretched over a large tile at 175 %
+    /// was soft.
+    pub fn icon_sized(&mut self, dir: &Path, e: &Entry, size: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         let unique = own_picture(e);
         let key = if unique && e.is_dir() {
             // (with the folder's time and attributes: an icon chosen later changes one of them, and the old picture is not kept)
             let generation = FOLDER_ICON_GEN.load(std::sync::atomic::Ordering::Relaxed);
-            key_of(&[&"dirpath", &dir, &&*e.name, &e.modified_ms, &e.attrs, &ICON_PX, &generation])
+            key_of(&[&"dirpath", &dir, &&*e.name, &e.modified_ms, &e.attrs, &size, &generation])
         } else if e.is_dir() {
-            key_of(&[&"dir", &ICON_PX])
+            key_of(&[&"dir", &size])
         } else if unique {
-            key_of(&[&"path", &dir, &&*e.name, &ICON_PX])
+            key_of(&[&"path", &dir, &&*e.name, &size])
         } else {
-            key_of(&[&"ext", &&*e.ext, &ICON_PX])
+            key_of(&[&"ext", &&*e.ext, &size])
         };
         // Per-file icons (exe/lnk/…) are unbounded in number: keep them in the LRU too.
         // (the path is built only on a miss: a hit must not allocate one per row per frame)
-        let r = self.lookup(key, || Request::new(key, dir.join(&*e.name), ICON_PX, Kind::Icon), unique);
+        let r = self.lookup(key, || Request::new(key, dir.join(&*e.name), size, Kind::Icon), unique);
         self.release_evicted(cx);
         r
     }

@@ -2567,6 +2567,8 @@ impl FolderView {
             GridStyle::Cards => px(60.),
             GridStyle::List => px(20.),
         };
+        // the picture is asked for at the screen's pixels: at 150 % and more the tile shows more pixels than the size step's own
+        let thumb_px = picture_px(thumb_px, visual_px, window.scale_factor());
         let show_ext = cx.global::<crate::settings::Settings>().show_extensions;
         let renamed = self.renamed.clone();
         let drop_bg = p.selection;
@@ -2584,7 +2586,9 @@ impl FolderView {
                 // Settings → "Show thumbnails" off: the file type's icon instead of a preview
                 let thumbs_on = cx.global::<crate::settings::Settings>().show_thumbnails;
                 let thumb = self.parent_of(ei).map(|d| d.to_path_buf()).and_then(|d| {
-                    self.images.update(cx, |c, cx| if thumbs_on { c.thumbnail(&d, e, thumb_px, cx) } else { c.icon(&d, e, cx) })
+                    self.images.update(cx, |c, cx| {
+                        if thumbs_on { c.thumbnail(&d, e, thumb_px, cx) } else { c.icon_sized(&d, e, thumb_px, cx) }
+                    })
                 });
                 let is_thumb = icons::has_thumbnail(e);
                 let visual: AnyElement = match thumb {
@@ -4978,6 +4982,13 @@ fn static_column(
         .child(body)
 }
 
+/// The pixels a tile's picture is asked for: the size step's own, or what its box is on this screen when that is more. The box's
+/// pixels exactly, not rounded up to some step: an icon made 176 px wide and drawn into 168 (medium tiles at 175 %) has every one
+/// of its pixels spread over two of the screen's and is soft; made 168 px wide it is drawn pixel for pixel.
+fn picture_px(step: u32, visual: Pixels, scale: f32) -> u32 {
+    step.max((f32::from(visual) * scale).ceil() as u32)
+}
+
 /// Fill the row with equal column slots; partial rows keep those same column positions.
 fn grid_layout(avail: f32, min_width: f32, gap: f32) -> (usize, f32) {
     let avail = avail.max(1.);
@@ -5020,6 +5031,19 @@ mod grid_layout_tests {
             assert_eq!((center / stride) as usize, col);
         }
         assert_eq!(((734. - 1.) / stride) as usize, cols - 1);
+    }
+
+    /// A tile's picture is asked for at the pixels its box has on the screen when that is more than the size step's own.
+    #[test]
+    fn a_tiles_picture_is_asked_for_at_the_boxs_own_pixels() {
+        use super::picture_px;
+        use gpui_kit::px;
+        assert_eq!(picture_px(128, px(96.), 1.0), 128, "100 %: the step's own");
+        assert_eq!(picture_px(128, px(96.), 1.25), 128, "125 %: the box is 120 px, the step's 128 cover it");
+        assert_eq!(picture_px(128, px(96.), 1.5), 144);
+        assert_eq!(picture_px(128, px(96.), 1.75), 168, "175 %: 168, not 176");
+        assert_eq!(picture_px(96, px(60.), 1.75), 105, "a card");
+        assert_eq!(picture_px(32, px(20.), 1.75), 35, "the List layout");
     }
 }
 

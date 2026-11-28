@@ -4744,8 +4744,10 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &Refresh, _, cx| this.with_tab(cx, |v, cx| v.refresh(cx))))
             .on_action(cx.listener(|this, _: &ToggleHidden, _, cx| this.with_tab(cx, |v, cx| v.toggle_hidden(cx))))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| {
-                // Finder opens the new tab where the current one is, not at Home.
+                // Finder opens the new tab where the current one is, not at Home. Settings and the Recycle Bin are one tab per
+                // window, so asking for the same place again would open nothing: from them a new tab starts at Home.
                 let loc = this.active_tab().read(cx).location().clone();
+                let loc = if matches!(loc, Location::Settings | Location::RecycleBin) { Location::Home } else { loc };
                 this.open_tab(loc, window, cx)
             }))
             .on_action(cx.listener(|this, _: &NewWindow, window, cx| {

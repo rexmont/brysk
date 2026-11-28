@@ -1411,10 +1411,17 @@ impl FolderView {
             cx.notify();
             return;
         }
-        let Some(path) = self.location().path().map(|p| p.to_path_buf()) else {
-            self.loading = false;
-            cx.notify();
-            return;
+        // (a search with no folder, started on Dashboard, has no path but is searched all the same)
+        let path = match self.location() {
+            Location::Search { root, .. } => root.clone(),
+            l => match l.path() {
+                Some(p) => p.to_path_buf(),
+                None => {
+                    self.loading = false;
+                    cx.notify();
+                    return;
+                }
+            },
         };
         if !soft {
             self.loading = true;
@@ -1506,9 +1513,26 @@ impl FolderView {
                     // What our own two searches read: "kind:video" as the list of that kind's extensions, so a search by kind
                     // works in every folder. Windows' search (step 2) gets the text as typed: it has its own "kind:".
                     let own = crate::search_kinds::expand(&query);
+                    let t_index = std::time::Instant::now();
+                    // No folder (a search started on Dashboard): every drive our name index covers, and only that
+                    // (there is no folder to walk).
+                    if root.as_os_str().is_empty() {
+                        let mut paths = Vec::new();
+                        for (drive, state, _, _) in rf_win::indexer::status() {
+                            if state == rf_win::indexer::State::Ready
+                                && let Some(hits) =
+                                    rf_win::indexer::search(&own, &drive, include_hidden, 50_000usize.saturating_sub(paths.len()))
+                            {
+                                paths.extend(hits);
+                            }
+                        }
+                        let n = send_index_hits(&paths, &tx, &cancel);
+                        log::info!("search: \"{query}\" on every indexed drive: {n} hits in {:?}", t_index.elapsed());
+                        let _ = tx.unbounded_send(Msg::Done(Ok(n)));
+                        return;
+                    }
                     let mut seen: Option<std::collections::HashSet<String>> = None;
                     let mut found = 0usize;
-                    let t_index = std::time::Instant::now();
                     if let Some(paths) = rf_win::indexer::search(&own, &root, include_hidden, 50_000) {
                         let looked_up = t_index.elapsed();
                         found = send_index_hits(&paths, &tx, &cancel);

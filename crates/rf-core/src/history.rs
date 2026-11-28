@@ -77,7 +77,8 @@ impl Location {
     pub fn path(&self) -> Option<&Path> {
         match self {
             Location::Path(p) => Some(p),
-            Location::Search { root, .. } => Some(root),
+            // (a search with no folder, started on Dashboard, has no folder for commands)
+            Location::Search { root, .. } if !root.as_os_str().is_empty() => Some(root),
             _ => None,
         }
     }
@@ -93,6 +94,8 @@ impl Location {
                 Some(par) if !par.as_os_str().is_empty() => Some(Location::Path(par.to_path_buf())),
                 _ => Some(Location::Home),
             },
+            // (a search with no folder goes up to Dashboard)
+            Location::Search { root, .. } if root.as_os_str().is_empty() => Some(Location::Home),
             Location::Search { root, .. } => Some(Location::Path(root.clone())),
             Location::DiskUsage(p) => Some(Location::Path(p.clone())),
             Location::RecycleBin | Location::Settings | Location::Tag(_) | Location::Library { .. } => {
@@ -346,6 +349,17 @@ mod tests {
         let mut first = History::new(placeholder);
         first.replace_current(utilities);
         assert!(!first.can_back());
+    }
+
+    #[test]
+    fn a_search_without_a_folder_has_no_path_and_goes_up_to_home() {
+        let search = Location::Search { root: PathBuf::new(), query: "rapor".into() };
+        assert_eq!(search.path(), None);
+        assert_eq!(search.parent(), Some(Location::Home));
+        // a search in a folder still has that folder
+        let here = Location::Search { root: PathBuf::from("/Users/ali"), query: "rapor".into() };
+        assert_eq!(here.path(), Some(Path::new("/Users/ali")));
+        assert_eq!(here.parent(), Some(Location::Path(PathBuf::from("/Users/ali"))));
     }
 
     #[test]

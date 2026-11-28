@@ -1964,12 +1964,15 @@ impl Workspace {
     /// Searches the active tab's folder and its subfolders for `q`, and remembers the search.
     fn run_search(&mut self, q: String, window: &mut Window, cx: &mut Context<Self>) {
         self._live_search = None;
+        // (Dashboard is no folder: a search there looks in every indexed drive, with an empty root)
         let root = match self.active_tab().read(cx).location() {
-            Location::Search { root, .. } => Some(root.clone()),
-            Location::Home if cfg!(target_os = "macos") => dirs::home_dir(),
-            l => l.path().map(Path::to_path_buf),
+            Location::Search { root, .. } => root.clone(),
+            Location::Home => PathBuf::new(),
+            l => l.path().map(Path::to_path_buf).unwrap_or_default(),
         };
-        let (false, Some(root)) = (q.is_empty(), root) else { return };
+        if q.is_empty() {
+            return;
+        }
         crate::settings::update(cx, |s| remember_search(&mut s.search_history, &q));
         self.active_tab().clone().update(cx, |v, cx| v.navigate(Location::Search { root, query: q }, cx));
         self.focus_active(window, cx);
@@ -1981,11 +1984,10 @@ impl Workspace {
         let tab = self.active_tab().clone();
         let location = tab.read(cx).location().clone();
         let root = match &location {
-            Location::Search { root, .. } => Some(root.clone()),
-            Location::Home => dirs::home_dir(),
-            l => l.path().map(Path::to_path_buf),
+            Location::Search { root, .. } => root.clone(),
+            Location::Home => PathBuf::new(),
+            l => l.path().map(Path::to_path_buf).unwrap_or_default(),
         };
-        let Some(root) = root else { return; };
         self._live_search = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
             let _ = this.update(cx, |ws, cx| {
@@ -1995,7 +1997,9 @@ impl Workspace {
                 tab.update(cx, |v, cx| {
                     if q.trim().is_empty() {
                         v.set_query(String::new(), cx);
-                        if matches!(v.location(), Location::Search { .. }) { v.navigate(Location::Path(root), cx); }
+                        if matches!(v.location(), Location::Search { .. }) {
+                            v.navigate(if root.as_os_str().is_empty() { Location::Home } else { Location::Path(root) }, cx);
+                        }
                     } else {
                         v.navigate(Location::Search { root, query: q }, cx);
                     }
@@ -2937,9 +2941,9 @@ impl Workspace {
         if let Some(tab) = self.tabs.get(self.active).map(|t| t.view().clone()) {
             tab.update(cx, |v, cx| {
                 v.set_query(String::new(), cx);
-                // leave a recursive search result back to its folder
+                // leave a recursive search result back to its folder (or Dashboard, when it had none)
                 if let Location::Search { root, .. } = v.location().clone() {
-                    v.navigate(Location::Path(root), cx);
+                    v.navigate(if root.as_os_str().is_empty() { Location::Home } else { Location::Path(root) }, cx);
                 }
             });
         }

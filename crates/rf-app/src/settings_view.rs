@@ -186,7 +186,15 @@ fn matching(all: Vec<Found>, query: &str) -> Vec<Found> {
     let mut seen = HashSet::new();
     all.into_iter()
         .filter(|f| {
-            let text = rf_core::entry::fold_case(&format!("{} {}", f.title, f.desc.as_deref().unwrap_or("")));
+            // (the English name too, in any other language: a setting known from an English issue or changelog)
+            let desc = f.desc.as_deref().unwrap_or("");
+            let english = [crate::i18n::english_of(&f.title), crate::i18n::english_of(desc)];
+            let text = rf_core::entry::fold_case(&format!(
+                "{} {} {}",
+                f.title,
+                desc,
+                english.iter().flatten().copied().collect::<Vec<_>>().join(" ")
+            ));
             !words.is_empty() && words.iter().all(|w| text.contains(w.as_str()))
         })
         // (a setting drawn twice on a page is one result)

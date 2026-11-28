@@ -1,10 +1,12 @@
 #!/bin/sh
-# Fetches the original project, fast-forwards main, and merges it into the macOS port branch.
+# Fetches the original project and fast-forwards main.
 #
-#   scripts/sync-upstream.sh
+#   scripts/sync-upstream.sh           # fetch + fast-forward main (the usual sync)
+#   scripts/sync-upstream.sh --merge   # then merge main into macos (old behaviour)
 #
-# Run it on a clean tree. It stops at the first conflict; resolve in the usual way, then
-# `cargo build` and `cargo test -p rf-mac`. See docs/upstream.md.
+# Upstream now has its own macOS app, so a wholesale merge into our macOS port would add a second
+# implementation. Prefer cherry-picking the useful commits; docs/upstream.md describes what
+# ports and what does not. Run this on a clean tree.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -19,6 +21,16 @@ git switch main
 git merge --ff-only upstream/main
 git push origin main
 git switch macos
+
+if [ "${1:-}" != "--merge" ]; then
+    echo "upstream/main is up to date."
+    echo "Upstream also ships its own macOS app; cherry-pick the useful commits instead of merging:"
+    echo "  git switch -c sync/upstream-\$(date +%F) macos"
+    echo "  git cherry-pick -x <sha>"
+    echo "See docs/upstream.md. To merge anyway: scripts/sync-upstream.sh --merge"
+    exit 0
+fi
+
 if ! git merge --no-edit main; then
     echo
     echo "conflicts above. docs/upstream.md says what each kind means."

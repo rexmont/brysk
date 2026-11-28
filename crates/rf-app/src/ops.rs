@@ -622,7 +622,13 @@ impl FolderView {
     }
 
     pub fn commit_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((ei, input)) = self.renaming.take() else { return };
+        self.commit_rename_quietly(window, cx);
+    }
+
+    /// [`commit_rename`](Self::commit_rename), saying whether the name went through without a question or a notice on the screen
+    /// (Tab goes on to the next item only then).
+    pub(crate) fn commit_rename_quietly(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((ei, input)) = self.renaming.take() else { return false };
         let value = input.read(cx).value();
         let typed = if cfg!(windows) { value.trim().to_string() } else { value.to_string() };
         let new_name = match self.hidden_extension(ei, cx) {
@@ -636,7 +642,7 @@ impl FolderView {
         if let Err(error) = rf_core::rename::validate(&new_name) {
             crate::prompt::notice(crate::t!("Yeniden adlandır"), format!("{new_name}\n\n{error}"), window, cx);
             cx.notify();
-            return;
+            return false;
         }
         // Inside an archive: rewrite the archive with the new name. An archive file ITSELF splits as its own root, with an empty
         // inner path, and is a plain file to rename (issue 36: "after zip something, I couldn't rename the .zip", with "not found"
@@ -648,7 +654,7 @@ impl FolderView {
                 crate::archive_view::rename_inside(cx, archive, inner, new_name.clone());
                 self.set_reselect(new_name);
                 cx.notify();
-                return;
+                return true;
             }
         }
         // still being copied here: the copy would go on under the old name (issue 297)
@@ -656,8 +662,9 @@ impl FolderView {
             let msg = format!("{old}\n\n{}", crate::t!("Bu öğe hâlâ kopyalanıyor. Kopyalama bitince yeniden adlandırın."));
             crate::prompt::notice(crate::t!("Yeniden adlandır").to_string(), msg, window, cx);
             cx.notify();
-            return;
+            return false;
         }
+        let mut quiet = true;
         if !new_name.is_empty() && new_name != old {
             if let Some(dir) = self.parent_of(ei).map(|d| d.to_path_buf()) {
                 let from = dir.join(&old);
@@ -670,6 +677,7 @@ impl FolderView {
                 let warn = cx.global::<crate::settings::Settings>().warn_extension_change;
                 // (a dialog of our own, in the window: it was a Windows message box, which opened behind the window, issue 30)
                 let asks = warn && (!self.entry(ei).is_dir() || self.entry(ei).is_package()) && ext(&old).is_some() && ext(&old) != ext(&new_name);
+                quiet = !asks;
                 let confirm_rx = if asks {
                     let msg = crate::t!("Dosya adı uzantısını değiştirirseniz dosya kullanılamaz hale gelebilir. Değiştirmek istediğinizden emin misiniz?").to_string();
                     Some(crate::prompt::ask(crate::t!("Dosya adı uzantısı"), msg, window, cx))
@@ -727,6 +735,7 @@ impl FolderView {
             }
         }
         cx.notify();
+        quiet
     }
 
     /// The classic Explorer context menu (Shift+right-click) for the selection or background.

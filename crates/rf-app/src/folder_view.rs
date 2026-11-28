@@ -3344,6 +3344,26 @@ impl FolderView {
         self.pending_rename = true;
     }
 
+    /// Tab / Shift+Tab while an item is being renamed (the window's pane-walking keys come here then): the name is applied and the
+    /// next (previous) item's name is edited, as in Explorer. Not past the last or the first item, and not on while a question or a
+    /// notice about the name is showing. False when nothing is being renamed.
+    pub(crate) fn rename_step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(ei) = self.renaming.as_ref().map(|(i, _)| *i) else { return false };
+        let Some(vi) = self.visible.iter().position(|&i| i == ei) else { return false };
+        let next = if forward { Some(vi + 1).filter(|&n| n < self.visible.len()) } else { vi.checked_sub(1) };
+        let next_ei = next.map(|n| self.visible[n]);
+        let quiet = self.commit_rename_quietly(window, cx);
+        let Some(next_ei) = next_ei.filter(|_| quiet) else { return true };
+        // (the item just renamed is not selected again when the watcher brings its new name: the box has moved on)
+        self.clear_reselect();
+        if let Some(nvi) = self.visible.iter().position(|&i| i == next_ei) {
+            self.select_only(nvi);
+            self.scroll.scroll_to_item(self.scroll_row(nvi), ScrollStrategy::Nearest);
+            self.begin_rename(window, cx);
+        }
+        true
+    }
+
     /// A new item was created; select it and start rename as soon as the watcher lists it.
     pub(crate) fn expect_new_item(&mut self, name: Option<String>, cx: &mut Context<Self>) {
         if let Some(n) = name {

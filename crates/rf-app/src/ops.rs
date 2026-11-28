@@ -651,6 +651,13 @@ impl FolderView {
                 return;
             }
         }
+        // still being copied here: the copy would go on under the old name (issue 297)
+        if !new_name.is_empty() && new_name != old && self.parent_of(ei).is_some_and(|d| crate::status_center::still_arriving(&d.join(&old))) {
+            let msg = format!("{old}\n\n{}", crate::t!("Bu öğe hâlâ kopyalanıyor. Kopyalama bitince yeniden adlandırın."));
+            crate::prompt::notice(crate::t!("Yeniden adlandır").to_string(), msg, window, cx);
+            cx.notify();
+            return;
+        }
         if !new_name.is_empty() && new_name != old {
             if let Some(dir) = self.parent_of(ei).map(|d| d.to_path_buf()) {
                 let from = dir.join(&old);

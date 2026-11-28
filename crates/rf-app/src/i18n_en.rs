@@ -78,6 +78,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Geri dönüşüm kutusuna taşı", "Move to Recycle Bin"),
     ("Kalıcı olarak sil", "Delete permanently"),
     ("Yeniden adlandır", "Rename"),
+    ("Bu öğe hâlâ kopyalanıyor. Kopyalama bitince yeniden adlandırın.", "This item is still being copied. Rename it when the copy is done."),
     ("Geri al", "Undo"),
     ("Yolu kopyala", "Copy path"),
     ("Birlikte aç…", "Open with…"),

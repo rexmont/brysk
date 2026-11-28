@@ -11668,5 +11668,11 @@
   "key": "{t} kaldı",
   "tr": "{t} kaldı",
   "en": "{t} left"
+ },
+ {
+  "id": "0a64f2ce",
+  "key": "Bu öğe hâlâ kopyalanıyor. Kopyalama bitince yeniden adlandırın.",
+  "tr": "Bu öğe hâlâ kopyalanıyor. Kopyalama bitince yeniden adlandırın.",
+  "en": "This item is still being copied. Rename it when the copy is done."
  }
 ]

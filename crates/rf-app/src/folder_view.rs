@@ -2750,9 +2750,12 @@ impl FolderView {
         // A second click opens only what the first click of the pair was made on (`completes_double`). Otherwise it is a click like
         // any other: it selects.
         let name = self.entries[ei as usize].name.clone();
-        let double = ev.click_count >= 2 && completes_double(self.first_click.as_ref(), self.load_serial, Some(&name));
-        self.first_click = (ev.click_count == 1).then(|| FirstClick { load: self.load_serial, name: Some(name) });
-        if ev.click_count >= 2 && !double {
+        // Clicks come in pairs, as Windows counts them: the third quick click starts a new pair (issue 197: clicking fast through
+        // nested folders stopped at the second one, its third and fourth clicks were taken for a triple and a quadruple click).
+        let second = is_second_click(ev.click_count);
+        let double = second && completes_double(self.first_click.as_ref(), self.load_serial, Some(&name));
+        self.first_click = (!second).then(|| FirstClick { load: self.load_serial, name: Some(name) });
+        if second && !double {
             // (it landed on this row because the listing changed under the pointer: the user did not aim at it, so it does not even
             // select it)
             return;
@@ -2763,7 +2766,7 @@ impl FolderView {
             } else { self.open_entry(ei, cx); }
             return;
         }
-        if plain && (double || (single && ev.click_count == 1)) {
+        if plain && (double || (single && !second)) {
             self.select_only(vi);
             self.open_entry(ei, cx);
             return;
@@ -4350,8 +4353,9 @@ impl FolderView {
                             window.focus(&this.focus, cx);
                             // Settings → "Double-click an empty area to go up": when both clicks were made on the empty area of
                             // this listing (a double click that opened this folder does not also leave it)
-                            let double = ev.click_count == 2 && completes_double(this.first_click.as_ref(), this.load_serial, None);
-                            this.first_click = (ev.click_count == 1).then(|| FirstClick { load: this.load_serial, name: None });
+                            let second = is_second_click(ev.click_count);
+                            let double = second && completes_double(this.first_click.as_ref(), this.load_serial, None);
+                            this.first_click = (!second).then(|| FirstClick { load: this.load_serial, name: None });
                             if double && cx.global::<crate::settings::Settings>().double_click_up {
                                 this.up(cx);
                                 return;
@@ -5406,12 +5410,23 @@ fn completes_double(first: Option<&FirstClick>, load: u64, name: Option<&str>) -
     first.is_some_and(|f| f.load == load && f.name.as_deref() == name)
 }
 
+/// Whether a press is the second of a pair of quick clicks (2nd, 4th, 6th...): Windows' own pairing, where a third quick click is
+/// the first of the next pair.
+fn is_second_click(click_count: usize) -> bool {
+    click_count >= 2 && click_count % 2 == 0
+}
+
 #[cfg(test)]
 mod double_click_tests {
-    use super::{FirstClick, completes_double};
+    use super::{FirstClick, completes_double, is_second_click};
 
     fn first(load: u64, name: Option<&str>) -> FirstClick {
         FirstClick { load, name: name.map(Into::into) }
+    }
+
+    #[test]
+    fn quick_clicks_pair_up_as_windows_counts_them() {
+        assert_eq!((1..=6).map(is_second_click).collect::<Vec<_>>(), [false, true, false, true, false, true]);
     }
 
     #[test]

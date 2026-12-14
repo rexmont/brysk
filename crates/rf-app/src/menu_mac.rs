@@ -52,7 +52,7 @@ pub fn install(cx: &mut App) {
         MenuItem::action(t!("Yeniden adlandır"), RenameItem),
         MenuItem::action(t!("Sil"), DeleteItems),
     ]);
-    let view = Menu::new(t!("Görünüm")).items([
+    let view = Menu::new(crate::i18n::tx("Görünüm", "View")).items([
         MenuItem::action(t!("Ayrıntılar"), ViewDetails),
         MenuItem::action(t!("Simgeler"), ViewGrid),
         MenuItem::action(t!("Sütunlar"), ViewColumns),
@@ -60,6 +60,8 @@ pub fn install(cx: &mut App) {
         MenuItem::action(t!("Önizleme paneli"), TogglePreview),
         MenuItem::action(t!("Kenar çubuğu"), ToggleSidebar),
         MenuItem::action(t!("Gizli öğeleri göster/gizle"), ToggleHidden),
+        MenuItem::separator(),
+        MenuItem::action(t!("Çift panel"), ToggleDualPane),
         MenuItem::separator(),
         MenuItem::action(t!("Yenile"), Refresh),
         MenuItem::action(t!("Tam ekran"), ToggleFullscreen),

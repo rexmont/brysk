@@ -69,6 +69,7 @@ gpui_kit::actions!(
         TogglePreview,
         ToggleSidebar,
         ToggleDualPane,
+        ToggleTerminal,
         SwitchPane,
         ToggleCommandPalette,
         GoSettings,
@@ -201,7 +202,7 @@ pub fn bind(cx: &mut App) {
             KeyBinding::new("cmd-enter", OpenInNewWindow, f),
             KeyBinding::new("cmd-alt-enter", OpenInNewWindow, f),
             // The rest of the menu hints (shortcuts::hint) name these.
-            KeyBinding::new("cmd-alt-d", ToggleDualPane, None),
+            // (Ctrl+Shift+D, bound for both platforms below: Cmd+Option+D is macOS' own Dock shortcut)
             KeyBinding::new("cmd-shift-w", CloseActivePane, None),
             KeyBinding::new("cmd-alt-c", CopyPath, f),
             KeyBinding::new("cmd-shift-c", CopyPathQuoted, f),
@@ -279,6 +280,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-alt-c", CopyPathQuoted, f),
         KeyBinding::new("ctrl-alt-t", ToggleTheme, None),
         KeyBinding::new("ctrl-shift-d", ToggleDualPane, None),
+        // Ctrl+` opens the terminal panel under the list (the shortcut of most editors)
+        KeyBinding::new("ctrl-`", ToggleTerminal, None),
         KeyBinding::new("f6", SwitchPane, None),
         KeyBinding::new("ctrl-shift-p", ToggleCommandPalette, None),
         KeyBinding::new("ctrl-alt-shift-r", RestartApp, None),

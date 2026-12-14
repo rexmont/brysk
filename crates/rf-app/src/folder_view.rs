@@ -226,6 +226,8 @@ struct Marquee {
     start: Point<Pixels>,
     cur: Point<Pixels>,
     base: HashSet<u32>,
+    /// Command/Ctrl held: an item of the band flips instead of being added.
+    toggle: bool,
 }
 
 pub enum FolderEvent {
@@ -517,7 +519,7 @@ pub struct FolderView {
     _watch: Option<rf_win::watch::DirWatch>,
     _watch_task: Option<Task<()>>,
     pub renaming: Option<(u32, Entity<gpui_kit::component::input::InputState>)>,
-    recycle: Option<Entity<crate::recycle_view::RecycleView>>,
+    pub(crate) recycle: Option<Entity<crate::recycle_view::RecycleView>>,
     /// The disk usage page of this tab (kept while the tab stays on that folder).
     disk_usage: Option<Entity<crate::disk_usage::DiskUsageView>>,
     /// Git status of the repository containing this folder (if any).
@@ -575,8 +577,12 @@ impl FolderView {
             if this.group == GroupBy::Tag {
                 this.refresh_tag_snap(cx);
                 this.rebuild_visible();
-                cx.notify();
             }
+            // a file whose last tag was taken leaves the tag page: its rows are the tag's paths
+            if matches!(this.location(), Location::Tag(_)) {
+                this.load(cx);
+            }
+            cx.notify();
         })
         .detach();
         cx.observe_global::<crate::settings::Settings>(|this, cx| {
@@ -903,6 +909,7 @@ impl FolderView {
                         px(16.),
                         e.link,
                     ))
+                    .when_some(self.tag_dots(ei, cx), |d, dots| d.child(dots))
                     .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true)).child(crate::rtl::display_text(&e.name)))
                     .when(is_dir && !e.is_package(), |d| d.child(Icon::new(L::ChevronRight).size(px(12.)).text_color(p.text_tertiary)))
                     .on_mouse_down(
@@ -2604,6 +2611,7 @@ impl FolderView {
                 };
                 let visual = link_marked(visual, visual_px, e.link);
                 let rename_input = self.renaming.as_ref().filter(|(i, _)| *i == ei).map(|(_, inp)| inp.clone());
+                let dots_tiles = self.tag_dots(ei, cx);
                 let label: AnyElement = match rename_input {
                     // the text stays where the label was: centered, the label's size
                     Some(inp) => div()
@@ -2622,17 +2630,26 @@ impl FolderView {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(gpui_kit::component::input::Input::new(&inp).appearance(false).small().px_1().text_xs().text_center())
                         .into_any_element(),
-                    None => div()
+                    None => h_flex()
                         .w_full()
-                        .text_xs()
-                        .text_center()
-                        .line_clamp(2)
-                        // a name longer than two lines ends in "…": without this the second line holds everything that is left and is
-                        // cut at both ends by the tile ("ding Page HTML Tem"), which reads as a broken name (a user's report)
-                        .text_ellipsis()
-                        .when(dim, |d| d.opacity(0.6))
-                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
-                        .child(crate::rtl::display_text(&row_name(e, show_ext, renamed.as_ref())))
+                        .justify_center()
+                        .items_center()
+                        .gap_1()
+                        .when_some(dots_tiles, |d, dots| d.child(dots))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_xs()
+                                .text_center()
+                                // two lines at most, without line_clamp's reserved second line (it pushed the
+                                // single-line name down, away from the dot beside it)
+                                .max_h(px(28.))
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .when(dim, |d| d.opacity(0.6))
+                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
+                                .child(crate::rtl::display_text(&row_name(e, show_ext, renamed.as_ref()))),
+                        )
                         .into_any_element(),
                 };
                 let facts = (style == GridStyle::Cards).then(|| {
@@ -2644,6 +2661,7 @@ impl FolderView {
                     f
                 });
                 let name_text = crate::rtl::display_text(&row_name(e, show_ext, renamed.as_ref()));
+                let dots = self.tag_dots(ei, cx);
                 let base = match style {
                     GridStyle::Tiles => v_flex().p_1().gap_1().items_center().child(div().size(visual_px + px(4.)).flex().items_center().justify_center().child(visual)).child(label),
                     GridStyle::Cards => h_flex()
@@ -2656,7 +2674,7 @@ impl FolderView {
                                 .flex_1()
                                 .min_w_0()
                                 .gap_0p5()
-                                .child(div().text_sm().font_weight(FontWeight::MEDIUM).whitespace_nowrap().overflow_hidden().text_ellipsis().when(dim, |d| d.opacity(0.6)).on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true)).child(name_text.clone()))
+                                .child(h_flex().min_w_0().gap_1().items_center().when_some(dots, |d, dots| d.child(dots)).child(div().text_sm().font_weight(FontWeight::MEDIUM).whitespace_nowrap().overflow_hidden().text_ellipsis().when(dim, |d| d.opacity(0.6)).on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true)).child(name_text.clone())))
                                 .children(facts.unwrap_or_default().into_iter().map(|t| div().text_xs().text_color(p.text_secondary).whitespace_nowrap().overflow_hidden().text_ellipsis().child(t))),
                         ),
                     GridStyle::List => h_flex()
@@ -2664,7 +2682,7 @@ impl FolderView {
                         .gap_2()
                         .items_center()
                         .child(div().size(visual_px).flex_shrink_0().flex().items_center().justify_center().child(visual))
-                        .child(div().flex_1().min_w_0().text_sm().whitespace_nowrap().overflow_hidden().text_ellipsis().when(dim, |d| d.opacity(0.6)).on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true)).child(name_text.clone())),
+                        .child(h_flex().flex_1().min_w_0().gap_1().items_center().when_some(dots, |d, dots| d.child(dots)).child(div().flex_1().min_w_0().text_sm().whitespace_nowrap().overflow_hidden().text_ellipsis().when(dim, |d| d.opacity(0.6)).on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true)).child(name_text.clone()))),
                 };
                 let renaming_here = self.renaming.as_ref().is_some_and(|(i, _)| *i == ei);
                 let base = if style != GridStyle::Tiles && renaming_here {
@@ -2819,6 +2837,20 @@ impl FolderView {
         .detach();
     }
 
+    /// Up to three tag colour dots for an item, shown before its name in the lists.
+    fn tag_dots(&self, ei: u32, cx: &Context<Self>) -> Option<AnyElement> {
+        let path = self.path_of(ei)?;
+        let store = &cx.global::<crate::tags::Tags>().0;
+        let dots: Vec<AnyElement> = store
+            .tags_of(&path)
+            .iter()
+            .take(3)
+            .filter_map(|id| store.def(*id))
+            .map(|d| div().size(px(7.)).flex_shrink_0().rounded_full().bg(crate::tags::color(d.color)).into_any_element())
+            .collect();
+        (!dots.is_empty()).then(|| h_flex().gap_1().items_center().flex_shrink_0().children(dots).into_any_element())
+    }
+
     fn file_drag_source(&self, element: Stateful<Div>, ei: u32, cx: &Context<Self>) -> Stateful<Div> {
         #[cfg(target_os = "macos")]
         {
@@ -2887,8 +2919,12 @@ impl FolderView {
 
     fn begin_marquee(&mut self, ev: &MouseDownEvent) {
         let p = self.content_point(ev.position);
-        let base = if ev.modifiers.control || ev.modifiers.shift { self.selected.clone() } else { HashSet::new() };
-        self.marquee = Some(Marquee { start: p, cur: p, base });
+        // Command (macOS) adds the band's items to what was selected, like Ctrl elsewhere and Shift
+        let cmd = if cfg!(target_os = "macos") { ev.modifiers.platform } else { ev.modifiers.control };
+        let keep = ev.modifiers.control || ev.modifiers.shift || cmd;
+        let base = if keep { self.selected.clone() } else { HashSet::new() };
+        // Command alone flips (so a second band over selected items takes them out again); Shift only adds
+        self.marquee = Some(Marquee { start: p, cur: p, base, toggle: cmd && !ev.modifiers.shift });
     }
 
     fn update_marquee(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
@@ -2898,6 +2934,16 @@ impl FolderView {
         let (x0, x1) = (f32::from(m.start.x.min(cur.x)), f32::from(m.start.x.max(cur.x)));
         let (y0, y1) = (f32::from(m.start.y.min(cur.y)), f32::from(m.start.y.max(cur.y)));
         let mut sel = m.base.clone();
+        let base = m.base.clone();
+        let toggle = m.toggle;
+        // Command: an item already selected before the band started is taken out, the others added
+        let put = move |sel: &mut HashSet<u32>, ei: u32| {
+            if toggle && base.contains(&ei) {
+                sel.remove(&ei);
+            } else {
+                sel.insert(ei);
+            }
+        };
         let n = self.visible.len();
         if n > 0 && (y1 - y0 > 2.0 || x1 - x0 > 2.0) {
             match self.view_mode {
@@ -2918,7 +2964,7 @@ impl FolderView {
                                 r
                             };
                             if let Some(&ei) = self.visible.get(vi) {
-                                sel.insert(ei);
+                                put(&mut sel, ei);
                             }
                         }
                     }
@@ -2938,7 +2984,7 @@ impl FolderView {
                             for c in c0..=c1 {
                                 let vi = r * cols + c;
                                 if vi < n {
-                                    sel.insert(self.visible[vi]);
+                                    put(&mut sel, self.visible[vi]);
                                 }
                             }
                         }
@@ -3441,6 +3487,17 @@ impl FolderView {
         }
         let Some(path) = self.path_of(ei) else { return };
         let e = &self.entries[ei as usize];
+        // Double click (or Enter) on a picture opens our own gallery viewer, not the system app:
+        // the same DirectLook window Space uses, with the folder's pictures under it.
+        if !self.picking
+            && !e.is_dir()
+            && cx.global::<crate::settings::Settings>().directlook_enabled
+            && crate::look::viewers::image::EXTENSIONS.contains(&crate::look::viewer::Probe::ext_of(&path).as_str())
+        {
+            crate::look::ipc::send(crate::look::ipc::Msg::Show(path, crate::look::ShowOpts::default()), true);
+            log::info!("open image in DirectLook: {}", self.entries[ei as usize].name);
+            return;
+        }
         // A macOS package is one item: an application is launched (LaunchServices), any other
         // package opens in its application. Its insides are reached with "Show Package Contents".
         let package = e.is_package();
@@ -4053,6 +4110,7 @@ impl FolderView {
                 })
             };
             let rename_input = self.renaming.as_ref().filter(|(i, _)| *i == ei).map(|(_, inp)| inp.clone());
+            let dots = self.tag_dots(ei, cx);
             let name_el: AnyElement = match rename_input {
                 // the box grows to the left (border + padding) so the text keeps its place
                 Some(inp) => div()
@@ -4072,15 +4130,16 @@ impl FolderView {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(gpui_kit::component::input::Input::new(&inp).appearance(false).small().px_0())
                     .into_any_element(),
-                None => div()
+                None => h_flex()
                     .min_w_0()
                     .flex_shrink(1.)
+                    .gap_1()
+                    .items_center()
                     .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
                     .when(dim, |d| d.opacity(0.6))
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
-                    .child(name)
+                    .when_some(dots, |d, dots| d.child(dots))
+                    .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(name))
                     .into_any_element(),
             };
             let row = h_flex()
@@ -4360,7 +4419,8 @@ impl FolderView {
                                 this.up(cx);
                                 return;
                             }
-                            if !(ev.modifiers.control || ev.modifiers.shift) && !this.selected.is_empty() {
+                            let keep = ev.modifiers.control || ev.modifiers.shift || (cfg!(target_os = "macos") && ev.modifiers.platform);
+                            if !keep && !this.selected.is_empty() {
                                 this.selected.clear();
                                 cx.notify();
                             }
@@ -4510,6 +4570,10 @@ impl FolderView {
         for (i, d) in drives.into_iter().enumerate() {
             let root = d.root.clone();
             let usage_root = d.root.clone();
+            // a removable disk or a CD can be ejected from here, as in the sidebar
+            let ejectable = cfg!(target_os = "macos")
+                && matches!(&d.kind, rf_win::drives::DriveKind::Removable | rf_win::drives::DriveKind::Optical);
+            let eject_root = d.root.clone();
             let frac = d.used_fraction();
             let bar_color = if frac > 0.9 { p.danger } else { p.accent };
             drive_grid = drive_grid.child(
@@ -4556,7 +4620,25 @@ impl FolderView {
                                     .child(Icon::new(L::ChartPie).size(px(16.)).text_color(p.text_secondary)),
                             ),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| this.navigate(Location::Path(root.clone()), cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| this.navigate(Location::Path(root.clone()), cx)))
+                    .when(ejectable, |card| {
+                        card.on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |_, _: &MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                use crate::fluent_menu::{Item, Menu, MenuIcon};
+                                let root = eject_root.clone();
+                                let items = vec![Item::action(t!("Diski çıkar"), MenuIcon::Lucide(L::LogOut), move |_, cx| {
+                                    let root = root.clone();
+                                    crate::status_center::start(cx, t!("Diski çıkar").into(), move |_| {
+                                        rf_win::drives::eject(&root)?;
+                                        Ok(true)
+                                    });
+                                })];
+                                crate::fluent_menu::show(Menu { quick: Vec::new(), items }, window.mouse_position(), window, cx);
+                            }),
+                        )
+                    }),
             );
         }
 
@@ -4591,9 +4673,28 @@ impl FolderView {
                             .child(div().flex_1().min_w_0().text_sm().overflow_hidden().text_ellipsis().whitespace_nowrap().child(crate::i18n::td(&name))),
                     )
                     .child(div().text_xs().text_color(p.text_secondary).child(crate::i18n::items(count)))
-                    .on_click(cx.listener(move |this, _, _, cx| this.navigate(Location::Tag(id), cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| this.navigate(Location::Tag(id), cx)))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |_this, _: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            let me = cx.entity().downgrade();
+                            let open = std::rc::Rc::new(move |_w: &mut Window, cx: &mut App| {
+                                let _ = me.update(cx, |v, cx| v.navigate(Location::Tag(id), cx));
+                            }) as crate::fluent_menu::Run;
+                            crate::tags::menu(Some(id), window.mouse_position(), window, cx, Some(open));
+                        }),
+                    ),
             );
         }
+        // the section title is the Dashboard's "tags" header: right-click it to make a tag
+        let tag_section = section(t!("Etiketler")).on_mouse_down(
+            MouseButton::Right,
+            cx.listener(|_, _: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                crate::tags::menu(None, window.mouse_position(), window, cx, None);
+            }),
+        );
 
         let mut network_grid = div().grid().grid_cols(tile_cols(avail, 240., 340., 12.)).gap_3();
         let has_network = !network.is_empty() && shown("network");
@@ -4724,7 +4825,7 @@ impl FolderView {
                     .when(shown("drives"), |d| d.child(section(if cfg!(target_os = "macos") { t!("Birimler") } else { t!("Sürücüler") })).child(drive_grid))
                     .when(has_devices, |d| d.child(div().h_2()).child(section(t!("Cihazlar"))).child(device_grid))
                     .when(has_network, |d| d.child(div().h_2()).child(section(t!("Ağ konumları"))).child(network_grid))
-                    .when(has_tags, |d| d.child(div().h_2()).child(section(t!("Etiketler"))).child(tag_grid))
+                    .when(has_tags, |d| d.child(div().h_2()).child(tag_section).child(tag_grid))
                     .when(has_recent, |d| {
                         d.child(div().h_2())
                             .child(
@@ -5306,7 +5407,7 @@ impl Render for FolderView {
                 }
             }))
             .on_action(cx.listener(|this, _: &Properties, _, cx| this.properties(cx)))
-            .on_action(cx.listener(|this, _: &OpenWith, _, _| this.open_with()))
+            .on_action(cx.listener(|this, _: &OpenWith, _, cx| this.open_with(cx)))
             .on_action(cx.listener(|this, _: &CopyItems, window, cx| this.copy_to_clipboard(rf_win::fileops::Transfer::Copy, window, cx)))
             .on_action(cx.listener(|this, _: &CutItems, window, cx| this.copy_to_clipboard(rf_win::fileops::Transfer::Move, window, cx)))
             .on_action(cx.listener(|this, _: &PasteItems, window, cx| this.paste(window, cx)))

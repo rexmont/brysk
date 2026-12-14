@@ -45,6 +45,8 @@ raw-window-handle.workspace = true
 chrono.workspace = true
 unicode-bidi = "0.3"
 unicode-segmentation = "1"
+portable-pty = "0.9.0"
+vt100 = "0.18.1"
 
 [target.'cfg(windows)'.dependencies]
 # the Open/Save dialog request types (the DLL itself is a separate build output)

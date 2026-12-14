@@ -169,7 +169,7 @@ impl RecycleView {
         }
     }
 
-    fn empty_bin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn empty_bin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.status = None;
         // Windows' shell asks before emptying; the macOS Trash backend leaves the question to
         // us, so this page asks it there (the same dialog as "delete for good").

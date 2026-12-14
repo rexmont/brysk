@@ -999,6 +999,10 @@ impl FolderView {
         if files.is_empty() {
             return;
         }
+        // so the next "Open with" on this file type offers it first
+        if let Some(first) = files.first() {
+            crate::settings::remember_open_with(cx, first, &program);
+        }
         let (tx, rx) = oneshot::channel::<Option<String>>();
         let started = program.clone();
         std::thread::spawn(move || {
@@ -1029,8 +1033,35 @@ impl FolderView {
         .detach();
     }
 
-    pub fn open_with(&self) {
-        if let Some(p) = self.selection_paths().into_iter().next() {
+    pub fn open_with(&self, cx: &mut Context<Self>) {
+        let Some(p) = self.selection_paths().into_iter().next() else { return };
+        #[cfg(target_os = "macos")]
+        {
+            // The application panel is a modal AppKit dialog: opening it inside this GPUI
+            // update runs a nested loop that re-enters the app cell and panics. It runs on its
+            // own thread (as the shell's did) and its answer comes back to be remembered.
+            let title = t!("Şununla aç").to_string();
+            let (tx, rx) = futures::channel::oneshot::channel::<Option<PathBuf>>();
+            let file = p.clone();
+            rf_win::sta::run(move |_| {
+                let app = rf_win::dialogs::pick_application(&title);
+                if let Some(app) = &app
+                    && let Err(e) = rf_win::shell::open_with_app(&file, app)
+                {
+                    log::warn!("open with {}: {e:#}", app.display());
+                }
+                let _ = tx.send(app);
+            });
+            cx.spawn(async move |this, cx| {
+                if let Ok(Some(app)) = rx.await {
+                    let _ = this.update(cx, |_, cx| crate::settings::remember_open_with(cx, &p, &app.to_string_lossy()));
+                }
+            })
+            .detach();
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = cx;
             rf_win::sta::run(move |_| {
                 let _ = rf_win::shell::open_with(&p);
             });

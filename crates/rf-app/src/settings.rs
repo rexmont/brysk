@@ -410,6 +410,9 @@ pub struct Settings {
     /// The last searches run with Enter (newest first, ten at most): offered under the empty
     /// search box.
     pub search_history: Vec<String>,
+    /// Apps picked for "Open with", per file extension (lower case, newest first): the submenu
+    /// offers them before the ones configured in Settings > File types.
+    pub open_with_history: std::collections::BTreeMap<String, Vec<String>>,
     /// Buttons of the command bar that are hidden ("new", "cut", "copy", "paste", "rename",
     /// "share", "delete", "props", "filter", "sort", "view", "preview").
     pub toolbar_hidden: Vec<String>,
@@ -529,6 +532,9 @@ pub struct Settings {
     pub hg_freeze_behind: bool,
     /// UI font family; `None` = Segoe UI Variable / system.
     pub font: Option<String>,
+    /// A font file the user added (copied into the app's `fonts` folder), loaded at startup
+    /// so `font` stays available after a restart.
+    pub custom_font: Option<std::path::PathBuf>,
     pub show_toolbar: bool,
     pub show_statusbar: bool,
 
@@ -750,6 +756,7 @@ impl Default for Settings {
             home_hidden: Vec::new(),
             recent_cleared_ms: 0,
             search_history: Vec::new(),
+            open_with_history: Default::default(),
             toolbar_hidden: Vec::new(),
             toolbar_extra: Vec::new(),
             preview_width: 300.,
@@ -807,6 +814,7 @@ impl Default for Settings {
             hg_surface: HG_DEFAULT[4],
             hg_freeze_behind: false,
             font: None,
+            custom_font: None,
             show_toolbar: true,
             show_statusbar: true,
             sync_layout: false,
@@ -1235,6 +1243,55 @@ impl Settings {
 /// What this process last knew the settings file to hold (see [`Settings::save`]); `None` before the first `load`.
 static BASELINE: crate::settings_merge::BaselineCell = parking_lot::Mutex::new(None);
 
+/// Loads the font file the user added, so the chosen family resolves after a restart.
+pub fn load_custom_font(cx: &mut App) {
+    let Some(path) = cx.global::<Settings>().custom_font.clone() else { return };
+    match std::fs::read(&path) {
+        Ok(bytes) => {
+            if let Err(e) = cx.text_system().add_fonts(vec![std::borrow::Cow::Owned(bytes)]) {
+                log::warn!("custom font {}: {e}", path.display());
+            }
+        }
+        Err(e) => log::warn!("custom font {}: {e}", path.display()),
+    }
+}
+
+/// Registers a font file the user picked, keeps a copy in the app's folder (so the choice
+/// survives the original moving) and makes its family the UI font.
+pub fn add_custom_font(cx: &mut App, path: &std::path::Path) {
+    let Ok(bytes) = std::fs::read(path) else { return };
+    let Ok(face) = ttf_parser::Face::parse(&bytes, 0) else {
+        log::warn!("custom font: {} is not a font", path.display());
+        return;
+    };
+    let family = face
+        .names()
+        .into_iter()
+        .find(|n| n.name_id == ttf_parser::name_id::FAMILY)
+        .and_then(|n| n.to_string())
+        .unwrap_or_default();
+    if family.is_empty() {
+        return;
+    }
+    if let Err(e) = cx.text_system().add_fonts(vec![std::borrow::Cow::Owned(bytes)]) {
+        log::warn!("custom font: {e}");
+        return;
+    }
+    let saved = app_dir().and_then(|d| {
+        let dir = d.join("fonts");
+        std::fs::create_dir_all(&dir).ok()?;
+        let clean: String = family.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+        let dest = dir.join(format!("{clean}{ext}"));
+        std::fs::copy(path, &dest).ok()?;
+        Some(dest)
+    });
+    update(cx, |s| {
+        s.font = Some(family.clone());
+        s.custom_font = saved;
+    });
+}
+
 /// Keeps gpui-component widgets (inputs, menus) in the same light/dark mode as our palette.
 pub fn apply_component_theme(cx: &mut App) {
     use gpui_kit::component::theme::{Theme, ThemeMode};
@@ -1255,6 +1312,28 @@ pub fn apply_component_theme(cx: &mut App) {
 }
 
 /// Mutates the global settings, applies side effects, saves in the background and refreshes windows.
+/// The extension key of "Open with" history: lower case, empty for no extension.
+fn open_with_ext(path: &std::path::Path) -> Option<String> {
+    path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).filter(|e| !e.is_empty())
+}
+
+/// The apps used before for this file's type, newest first.
+pub fn open_with_recent(cx: &App, path: &std::path::Path) -> Vec<String> {
+    let Some(ext) = open_with_ext(path) else { return Vec::new() };
+    cx.global::<Settings>().open_with_history.get(&ext).cloned().unwrap_or_default()
+}
+
+/// Remembers an app chosen for "Open with" for the file's extension (five at most).
+pub fn remember_open_with(cx: &mut App, path: &std::path::Path, program: &str) {
+    let Some(ext) = open_with_ext(path) else { return };
+    update(cx, |s| {
+        let list = s.open_with_history.entry(ext).or_default();
+        list.retain(|a| a != program);
+        list.insert(0, program.to_string());
+        list.truncate(5);
+    });
+}
+
 pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     cx.update_global::<Settings, _>(|s, _| f(s));
     let s = cx.global::<Settings>().clone();

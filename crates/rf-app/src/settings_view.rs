@@ -1654,18 +1654,40 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         L::Type,
         t!("Yazı tipi"),
         None,
-        select_box("font", p, font_opts.iter().find(|(i, _)| *i == cur_ix).map(|x| x.1.clone()).unwrap_or_default(), move |_| {
-            font_opts
-                .iter()
-                .map(|(i, l)| {
-                    let name = if *i == 0 { None } else { fonts2.get(i - 1).cloned() };
-                    Choice::new(l.clone(), *i == cur_ix, move |_, cx| {
-                        let n = name.clone();
-                        settings::update(cx, |s| s.font = n)
+        h_flex()
+            .gap_2()
+            .items_center()
+            .child(select_box("font", p, font_opts.iter().find(|(i, _)| *i == cur_ix).map(|x| x.1.clone()).unwrap_or_default(), move |_| {
+                font_opts
+                    .iter()
+                    .map(|(i, l)| {
+                        let name = if *i == 0 { None } else { fonts2.get(i - 1).cloned() };
+                        Choice::new(l.clone(), *i == cur_ix, move |_, cx| {
+                            let n = name.clone();
+                            settings::update(cx, |s| s.font = n)
+                        })
                     })
+                    .collect()
+            }))
+            // a font file of the user's own: registered now and again at the next start
+            .child(button("font-add", p, t!("Yazı tipi ekle…"), |window, cx| {
+                let rx = cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: false,
+                    prompt: Some(t!("Yazı tipi dosyası seç").into()),
+                });
+                cx.spawn(async move |cx| {
+                    if let Ok(Ok(Some(paths))) = rx.await
+                        && let Some(path) = paths.into_iter().next()
+                    {
+                        let _ = cx.update(|cx| crate::settings::add_custom_font(cx, &path));
+                    }
                 })
-                .collect()
-        }),
+                .detach();
+                let _ = window;
+            }))
+            .into_any_element(),
     ));
     v.push(card(p, L::PanelTop, t!("Araç çubuğunu göster"), Some(HINT_TOOLBAR), sw("toolbar", p, s.show_toolbar, |s, v| s.show_toolbar = v)));
     v.push(card(p, L::PanelBottom, t!("Durum çubuğunu göster"), None, sw("statusbar", p, s.show_statusbar, |s, v| s.show_statusbar = v)));
@@ -2256,7 +2278,7 @@ fn action_keys(action: &str, keys: &'static str) -> String {
             "ZoomIn" => "Cmd+=",
             "ZoomOut" => "Cmd+-",
             "AddToShelf" => "Cmd+Shift+S",
-            "ToggleDualPane" => "Cmd+Option+D",
+            "ToggleDualPane" => "Ctrl+Shift+D",
             "CloseActivePane" => "Cmd+Shift+W",
             "TogglePreview" => "Cmd+Option+P",
             "ToggleSidebar" => "Cmd+Option+B",
@@ -2419,20 +2441,7 @@ fn tags(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
                     tag_name_dialog(Some((id, rename_name.clone())), window, cx)
                 }))
                 .child(button(("tag-del", id as usize), p, t!("Sil"), move |window, cx| {
-                    crate::prompt::show(
-                        t!("Etiket silinsin mi?"),
-                        Some(t!("Etiket tüm öğelerden kaldırılır. Dosyalar silinmez.").to_string()),
-                        None,
-                        vec![
-                            crate::prompt::Button::new(t!("Sil"), crate::prompt::Kind::Danger, move |_, _, cx| {
-                                crate::tags::update(cx, |t| t.remove(id));
-                                Ok(())
-                            }),
-                            crate::prompt::Button::cancel(),
-                        ],
-                        window,
-                        cx,
-                    )
+                    delete_tag_prompt(id, window, cx)
                 })),
         );
     }
@@ -2451,7 +2460,7 @@ fn tags(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
     ]
 }
 
-const TAG_COLORS: [(&str, u32); 8] = [
+pub(crate) const TAG_COLORS: [(&str, u32); 8] = [
     ("Kırmızı", 0xFF453A),
     ("Turuncu", 0xFF9F0A),
     ("Sarı", 0xFFD60A),
@@ -2462,7 +2471,7 @@ const TAG_COLORS: [(&str, u32); 8] = [
     ("Gri", 0x8E8E93),
 ];
 
-fn tag_name_dialog(existing: Option<(u32, String)>, window: &mut Window, cx: &mut App) {
+pub(crate) fn tag_name_dialog(existing: Option<(u32, String)>, window: &mut Window, cx: &mut App) {
     let title = if existing.is_some() { t!("Etiketi yeniden adlandır") } else { t!("Yeni etiket") };
     let initial = existing.as_ref().map(|e| e.1.clone()).unwrap_or_default();
     crate::prompt::show(
@@ -2481,6 +2490,50 @@ fn tag_name_dialog(existing: Option<(u32, String)>, window: &mut Window, cx: &mu
                         t.add(&name, TAG_COLORS[t.defs.len() % TAG_COLORS.len()].1);
                     }),
                 }
+                Ok(())
+            }),
+            crate::prompt::Button::cancel(),
+        ],
+        window,
+        cx,
+    );
+}
+
+/// Confirms and deletes a tag; shared by the Settings page and the sidebar's tag menu.
+pub(crate) fn delete_tag_prompt(id: u32, window: &mut Window, cx: &mut App) {
+    crate::prompt::show(
+        t!("Etiket silinsin mi?"),
+        Some(t!("Etiket tüm öğelerden kaldırılır. Dosyalar silinmez.").to_string()),
+        None,
+        vec![
+            crate::prompt::Button::new(t!("Sil"), crate::prompt::Kind::Danger, move |_, _, cx| {
+                crate::tags::update(cx, |t| t.remove(id));
+                Ok(())
+            }),
+            crate::prompt::Button::cancel(),
+        ],
+        window,
+        cx,
+    );
+}
+
+/// Makes a tag from a name and puts it on `paths` (the context menu's "new tag").
+pub(crate) fn new_tag_dialog_for(paths: Vec<std::path::PathBuf>, window: &mut Window, cx: &mut App) {
+    crate::prompt::show(
+        t!("Yeni etiket"),
+        None,
+        Some((String::new(), t!("Etiket adı").to_string())),
+        vec![
+            crate::prompt::Button::new(t!("Kaydet"), crate::prompt::Kind::Primary, move |value, _, cx| {
+                let name = value.unwrap_or_default().trim().to_string();
+                if name.is_empty() {
+                    return Err(t!("Bir ad yazın").to_string());
+                }
+                let paths = paths.clone();
+                crate::tags::update(cx, |t| {
+                    let id = t.add(&name, TAG_COLORS[t.defs.len() % TAG_COLORS.len()].1);
+                    t.toggle(&paths, id);
+                });
                 Ok(())
             }),
             crate::prompt::Button::cancel(),

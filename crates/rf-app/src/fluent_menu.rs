@@ -1125,7 +1125,14 @@ impl Render for MenuView {
                     close(window, cx)
                 }
             }))
-            .on_scroll(cx.listener(|_, _, window, cx| close(window, cx)))
+            .on_scroll(|_, _window, cx| {
+                // Trackpad momentum can keep sending scroll events after a secondary click.
+                // On macOS, consume them so the menu stays open and the list stays in place.
+                #[cfg(target_os = "macos")]
+                cx.stop_propagation();
+                #[cfg(not(target_os = "macos"))]
+                close(_window, cx);
+            })
             .children(panels)
     }
 }

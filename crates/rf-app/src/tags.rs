@@ -4,7 +4,10 @@
 use std::path::PathBuf;
 
 use gpui_kit::*;
+use gpui_kit::assets::IconName as L;
 use rf_core::tags::TagStore;
+
+use crate::t;
 
 pub struct Tags(pub TagStore);
 impl Global for Tags {}
@@ -140,6 +143,42 @@ pub fn import_finder(_cx: &mut App, _paths: &[std::path::PathBuf]) {}
 
 pub fn color(c: u32) -> Hsla {
     rgb(c).into()
+}
+
+/// Right-click menu shared by the sidebar's tag rows and the Dashboard's tag cards: rename,
+/// recolor, delete and create tags. `open` navigates to the tag and is given by each view
+/// (they navigate differently), so the menu itself owns nothing of either.
+pub fn menu(id: Option<u32>, at: Point<Pixels>, window: &mut Window, cx: &mut App, open: Option<crate::fluent_menu::Run>) {
+    use crate::fluent_menu::{Item, Menu, MenuIcon};
+    use crate::settings_view::TAG_COLORS;
+    let mut items: Vec<Item> = Vec::new();
+    if let Some(id) = id {
+        let Some(def) = cx.global::<Tags>().0.def(id).cloned() else { return };
+        if let Some(open) = open {
+            items.push(Item::action(t!("Aç"), MenuIcon::Lucide(L::SquareArrowOutUpRight), move |w: &mut Window, cx: &mut App| open(w, cx)));
+        }
+        items.push(Item::Separator);
+        let name = def.name.clone();
+        items.push(Item::action(t!("Yeniden adlandır"), MenuIcon::Lucide(L::Pencil), move |w: &mut Window, cx: &mut App| {
+            crate::settings_view::tag_name_dialog(Some((id, name.clone())), w, cx);
+        }));
+        let colors: Vec<Item> = TAG_COLORS
+            .iter()
+            .map(|(n, c)| {
+                let c = *c;
+                Item::action(crate::i18n::t(n), MenuIcon::Dot(color(c)), move |_, cx| update(cx, |t| t.recolor(id, c))).checked(c == def.color)
+            })
+            .collect();
+        items.push(Item::sub(t!("Renk"), MenuIcon::Lucide(L::Palette), colors));
+        items.push(Item::action(t!("Sil"), MenuIcon::Lucide(L::Trash), move |w: &mut Window, cx: &mut App| {
+            crate::settings_view::delete_tag_prompt(id, w, cx);
+        }));
+        items.push(Item::Separator);
+    }
+    items.push(Item::action(t!("Yeni etiket"), MenuIcon::Lucide(L::Plus), |w: &mut Window, cx: &mut App| {
+        crate::settings_view::tag_name_dialog(None, w, cx);
+    }));
+    crate::fluent_menu::show(Menu { quick: Vec::new(), items }, at, window, cx);
 }
 
 /// How a tag joins the result of a tag query.

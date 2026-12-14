@@ -187,6 +187,9 @@ pub struct Workspace {
     /// Debounced settings write after a pane resize.
     _width_save: Option<Task<()>>,
     palette: Option<Entity<crate::command_palette::CommandPalette>>,
+    /// The terminal panel under the list, while it is open.
+    terminal: Option<Entity<crate::terminal_panel::TerminalPanel>>,
+    _terminal_sub: Option<Subscription>,
     bulk: Option<Entity<crate::bulk_rename::BulkRename>>,
     /// Last window title / session snapshot we pushed (avoid redundant work every frame).
     last_title: String,
@@ -856,6 +859,8 @@ impl Workspace {
             preview_dock: preview_dock::Dock::new(prefs.preview_height),
             _width_save: None,
             palette: None,
+            terminal: None,
+            _terminal_sub: None,
             bulk: None,
             last_title: String::new(),
             tab_scroll: ScrollHandle::new(),
@@ -1256,6 +1261,26 @@ impl Workspace {
         }
         self.session_dirty = true;
         self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    /// Opens or closes the terminal panel under the file list, at the active pane's folder.
+    fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal.is_some() {
+            self.terminal = None;
+            self._terminal_sub = None;
+        } else {
+            let dir = self.active_tab().read(cx).current_dir().unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+            let panel = cx.new(|cx| crate::terminal_panel::TerminalPanel::new(dir, window, cx));
+            self._terminal_sub = Some(cx.subscribe(&panel, |this, _, ev: &crate::terminal_panel::TerminalEvent, cx| {
+                if matches!(ev, crate::terminal_panel::TerminalEvent::Close) {
+                    this.terminal = None;
+                    this._terminal_sub = None;
+                    cx.notify();
+                }
+            }));
+            self.terminal = Some(panel);
+        }
         cx.notify();
     }
 
@@ -2465,6 +2490,69 @@ impl Workspace {
         self.sidebar_menu_at(path, shift, window.mouse_position(), window, cx);
     }
 
+    /// Right-click menu of a tag row, or of the "Tags" header when `id` is None: rename, recolor
+    /// and delete a tag, or create one, without going through Settings.
+    fn tag_menu(&mut self, id: Option<u32>, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let open = id.map(|id| {
+            let me = cx.entity().downgrade();
+            std::rc::Rc::new(move |w: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |ws, cx| ws.navigate(Location::Tag(id), w, cx));
+            }) as crate::fluent_menu::Run
+        });
+        crate::tags::menu(id, at, window, cx, open);
+    }
+
+    /// Right-click menu of the sidebar's Trash row: open it, or empty it.
+    fn trash_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::fluent_menu::{Item, Menu, MenuIcon};
+        let me = cx.entity().downgrade();
+        let open = {
+            let me = me.clone();
+            move |w: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |ws, cx| ws.navigate(Location::RecycleBin, w, cx));
+            }
+        };
+        let empty = move |w: &mut Window, cx: &mut App| {
+            let _ = me.update(cx, |ws, cx| ws.empty_trash(w, cx));
+        };
+        let items = vec![
+            Item::action(t!("Aç"), MenuIcon::Lucide(L::SquareArrowOutUpRight), open),
+            Item::Separator,
+            Item::action(
+                if cfg!(target_os = "macos") { t!("Çöp Sepetini boşalt") } else { t!("Geri Dönüşüm Kutusu'nu boşalt") },
+                MenuIcon::Lucide(L::Trash),
+                empty,
+            ),
+        ];
+        crate::fluent_menu::show(Menu { quick: Vec::new(), items }, at, window, cx);
+    }
+
+    /// Empties the Trash: an open Trash page asks with its item count and reloads itself; with
+    /// none open a short prompt confirms and the shell does the work off the UI thread.
+    fn empty_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let page = self.tabs.iter().find_map(|t| t.view().read(cx).recycle.clone());
+        if let Some(page) = page {
+            page.update(cx, |v, cx| v.empty_bin(window, cx));
+            return;
+        }
+        crate::prompt::show(
+            if cfg!(target_os = "macos") { t!("Çöp Sepetini boşalt") } else { t!("Geri Dönüşüm Kutusu'nu boşalt") },
+            Some(t!("Bu işlem geri alınamaz.").to_string()),
+            None,
+            vec![
+                crate::prompt::Button::new(t!("Kutuyu boşalt"), crate::prompt::Kind::Danger, |_, _, _| {
+                    std::thread::spawn(|| {
+                        let _ = rf_win::recycle::empty(true);
+                    });
+                    Ok(())
+                }),
+                crate::prompt::Button::cancel(),
+            ],
+            window,
+            cx,
+        );
+    }
+
     /// The sidebar's folder menu at `at`; `classic`: Windows' own menu (extended verbs) instead of ours.
     fn sidebar_menu_at(&mut self, path: PathBuf, classic: bool, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         use crate::fluent_menu::{Item, Menu, MenuIcon};
@@ -3030,6 +3118,7 @@ impl Workspace {
             .border_b_1()
             .border_color(p.divider)
             .children(on("new").then(|| drop("cb-new", L::CirclePlus, Some("Yeni"), "Yeni öğe", in_folder, cx, |_, _| crate::ctx_menu::BarMenu::New)))
+            .child(cmd("cb-terminal", L::Terminal, "Terminal  (Ctrl+`)", true, cx, |_, w, cx| w.dispatch_action(Box::new(ToggleTerminal), cx)))
             .children(extra("newfolder").then(|| {
                 cmd("cb-newfolder", L::FolderPlus, "Yeni klasör  (Ctrl+Shift+N)", in_folder, cx, |_, w, cx| w.dispatch_action(Box::new(NewFolder), cx))
             }))
@@ -3244,6 +3333,8 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let target2 = target.clone();
         let target3 = target.clone();
+        let target4 = target.clone();
+        let target5 = target.clone();
         let drop_dir = target.path().map(Path::to_path_buf);
         let drop_bg = p.selection;
         let drop_border = p.accent;
@@ -3324,6 +3415,28 @@ impl Workspace {
                     cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
                         this.sidebar_menu(path.clone(), window, cx);
+                    }),
+                )
+            })
+            // a tag row has no path to open a folder menu on: its own menu edits and creates tags
+            .when(matches!(&target4, Location::Tag(_)), |d| {
+                d.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        if let Location::Tag(id) = &target4 {
+                            this.tag_menu(Some(*id), window.mouse_position(), window, cx);
+                        }
+                    }),
+                )
+            })
+            // the Trash row: its menu can empty the bin from the sidebar
+            .when(matches!(&target5, Location::RecycleBin), |d| {
+                d.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.trash_menu(window.mouse_position(), window, cx);
                     }),
                 )
             })
@@ -3528,7 +3641,13 @@ impl Workspace {
         // a red and blue flash when a folder is opened with the app closed). They wait for the places.
         let tag_defs = if shown("tags") && places_loaded { cx.global::<crate::tags::Tags>().0.defs.clone() } else { Vec::new() };
         if !tag_defs.is_empty() {
-            col = col.child(header(t!("Etiketler")));
+            col = col.child(header(t!("Etiketler")).on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.tag_menu(None, window.mouse_position(), window, cx);
+                }),
+            ));
         }
         for d in tag_defs {
             let loc = Location::Tag(d.id);
@@ -3626,6 +3745,27 @@ impl Workspace {
                     format!("{} · {}", crate::i18n::items_selected(sel), format::size(sel_size))
                 };
                 left = left.child(div().text_color(p.text).child(s));
+            }
+            // the clicked item by name: one selection shows which file or folder it is
+            if sel == 1
+                && let Some(path) = tab.selection_paths().first()
+            {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+                left = left.child(
+                    div()
+                        .id("status-selected-name")
+                        .min_w_0()
+                        .flex_shrink(1.)
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_color(p.text)
+                        .tooltip({
+                            let name = name.clone();
+                            move |w, cx| gpui_kit::component::tooltip::Tooltip::new(name.clone()).build(w, cx)
+                        })
+                        .child(name),
+                );
             }
             if loading {
                 left = left.child(t!("Yükleniyor…"));
@@ -4825,6 +4965,7 @@ impl Render for Workspace {
                 crate::settings::update(cx, |s| s.sidebar_open = v);
             }))
             .on_action(cx.listener(|this, _: &ToggleDualPane, window, cx| this.toggle_dual_pane(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| this.toggle_terminal(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleShelf, _, cx| this.toggle_shelf(cx)))
             .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| window.toggle_fullscreen()))
             .on_action(cx.listener(|this, _: &ToggleAlwaysOnTop, window, _| this.toggle_always_on_top(window)))
@@ -4930,6 +5071,8 @@ impl Render for Workspace {
                             .children(cards)
                             .children(star_strip)
                             .children(donate_strip)
+                            // the terminal panel sits above the status bar, full width
+                            .children(self.terminal.clone())
                             .when(show_statusbar, |d| d.child(status))
                             .children(picker_footer),
                     ),

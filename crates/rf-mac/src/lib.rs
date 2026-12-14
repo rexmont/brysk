@@ -50,6 +50,7 @@ pub mod osver;
 pub mod preview_host;
 pub mod recycle;
 pub mod shell;
+pub mod services;
 pub mod single_instance;
 pub mod sta;
 pub mod thumbs;

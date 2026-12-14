@@ -88,6 +88,7 @@ mod shelf_view;
 mod status_center;
 mod transfer_view;
 mod tags;
+mod terminal_panel;
 mod undo;
 mod preview;
 mod preview_trace;
@@ -840,6 +841,8 @@ pub fn main() {
         gpui_kit::init(cx);
         ui_stall::start(cx);
         cx.set_global(settings::Settings::load());
+        // a font the user added is registered before the theme asks for its family
+        settings::load_custom_font(cx);
         start_mark("settings loaded");
         rf_core::sort::set_turkish_collation(rf_win::encoding::user_locale_is_turkish());
         // eski kod sayfalı metinlerin tahmini: Türkçe olmayan sistemde Türkçe ipucu verilmez

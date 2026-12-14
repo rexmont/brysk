@@ -279,9 +279,16 @@ impl LookWindow {
             // (a size the user dragged to is recorded by the bounds observer, see `new`)
             let w = rf_win::look::win::work_area_of(self.hwnd);
             let work = Rect { x: w[0], y: w[1], w: w[2], h: w[3] };
-            let size = geometry::fit(prepared.preferred, work, prepared.fit_ratio);
+            let image = crate::look::viewers::image::EXTENSIONS.contains(&crate::look::viewer::Probe::ext_of(&self.path).as_str());
+            let size = if image {
+                // a picture keeps the 80 % default even when its own pixels are small
+                (work.w * 0.8, work.h * 0.8)
+            } else {
+                geometry::fit(prepared.preferred, work, prepared.fit_ratio)
+            };
             let old = Rect { x: f32::from(b.origin.x), y: f32::from(b.origin.y), w: cur.0, h: cur.1 };
-            let r = geometry::relocate(old, size, work);
+            // a picture is centred on screen; other content keeps the window's centre
+            let r = if image { geometry::first_rect(size, work) } else { geometry::relocate(old, size, work) };
             self.resizing_until = Some(std::time::Instant::now() + Duration::from_millis(400));
             // Not from inside this update: SetWindowPos delivers the new size at once, while the
             // app is still borrowed, and GPUI drops it ("handling resize: RefCell already

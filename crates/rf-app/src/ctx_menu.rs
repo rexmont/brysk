@@ -83,7 +83,14 @@ impl FolderView {
             self.show_native_menu(background, cx);
             return;
         }
-        let Some(dir) = self.current_dir() else { return };
+        // A tag (or other virtual) view has no folder of its own: its rows' folder stands in, so
+        // the item menu (tags included) still opens on a right click there.
+        let Some(dir) = self
+            .current_dir()
+            .or_else(|| self.selection_paths().first().and_then(|p| p.parent()).map(std::path::Path::to_path_buf))
+        else {
+            return;
+        };
         let items = if background { Vec::new() } else { self.selection_paths() };
         let background = background || items.is_empty();
         let me = cx.entity().downgrade();
@@ -93,8 +100,20 @@ impl FolderView {
         // Shell items in the background: QueryContextMenu can take a second with slow extensions.
         let target = if background { ShellTarget::Background(dir.clone()) } else { ShellTarget::Items(items.clone()) };
         // The user's own programs for the first selected file's type (Settings > File types): the first rows of "Open with". Their
-        // icons are read on the worker, with the shell's items: never on the UI thread.
-        let own: Vec<String> = if background { Vec::new() } else { items.first().map(|f| rf_win::openrules::programs_for(f)).unwrap_or_default() };
+        // icons are read on the worker, with the shell's items: never on the UI thread. Apps used before for that type come first.
+        let own: Vec<String> = if background {
+            Vec::new()
+        } else {
+            let mut v = items.first().map(|f| crate::settings::open_with_recent(cx, f)).unwrap_or_default();
+            if let Some(f) = items.first() {
+                for program in rf_win::openrules::programs_for(f) {
+                    if !v.contains(&program) {
+                        v.push(program);
+                    }
+                }
+            }
+            v
+        };
         let (tx, rx) = oneshot::channel();
         rf_win::sta::run(move |owner| {
             let own: Vec<OwnProgram> = own
@@ -388,6 +407,27 @@ impl FolderView {
         }
         if mp.tags {
             v.push(Item::sub(t!("Etiketler"), icon(L::Tag), tag_items(me, items, cx)));
+        }
+        // the Services other apps registered (Fileee and the like): Finder's own list, run on
+        // this selection. pbs keeps them; a service that does not take these files just refuses.
+        #[cfg(target_os = "macos")]
+        {
+            let services = rf_win::services::items();
+            if !services.is_empty() {
+                let paths = items.to_vec();
+                let entries = services
+                    .into_iter()
+                    .map(|title| {
+                        let (paths, run_title) = (paths.clone(), title.clone());
+                        Item::action(title, MenuIcon::None, move |_, _| {
+                            if let Err(e) = rf_win::services::perform(&run_title, &paths) {
+                                log::warn!("service {run_title}: {e:#}");
+                            }
+                        })
+                    })
+                    .collect();
+                v.push(Item::sub(t!("Hizmetler"), icon(L::Wrench), entries));
+            }
         }
         if mp.shelf && !all_packages {
             let shelf_items = items.to_vec();
@@ -720,7 +760,7 @@ fn own_new_items(me: &Me) -> Vec<Item> {
 
 fn tag_items(me: &Me, items: &[PathBuf], cx: &App) -> Vec<Item> {
     let store = &cx.global::<crate::tags::Tags>().0;
-    store
+    let mut v: Vec<Item> = store
         .defs
         .iter()
         .map(|d| {
@@ -733,7 +773,14 @@ fn tag_items(me: &Me, items: &[PathBuf], cx: &App) -> Vec<Item> {
             }))
             .checked(all)
         })
-        .collect()
+        .collect();
+    // at the end: make a tag and put it on what was right-clicked
+    v.push(Item::Separator);
+    let paths = items.to_vec();
+    v.push(Item::action(t!("Yeni etiket"), MenuIcon::Lucide(L::Plus), act(me, move |_, w, cx| {
+        crate::settings_view::new_tag_dialog_for(paths.clone(), w, cx);
+    })));
+    v
 }
 
 /// Default archive name for `items`: the item's name (one) or the folder's name (several).
@@ -978,7 +1025,7 @@ fn split_shell_items(me: &Me, session: u64, shell: Vec<ShellItem>, background: b
 
     let open_with = match open_with {
         Some(v) => Pending::Ready(Rc::new(to_items(me, session, &tidy(v), cx))),
-        None => Pending::Ready(Rc::new(vec![Item::action(t!("Başka bir uygulama seç"), icon(L::LayoutGrid), act(me, |v, _, _| v.open_with()))])),
+        None => Pending::Ready(Rc::new(vec![Item::action(t!("Başka bir uygulama seç"), icon(L::LayoutGrid), act(me, |v, _, cx| v.open_with(cx)))])),
     };
     let new = match new.filter(|_| background) {
         Some(v) => {

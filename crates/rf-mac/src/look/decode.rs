@@ -84,14 +84,68 @@ fn rgba(img: image::RgbaImage) -> Bgra {
     Bgra { width, height, data }
 }
 
+/// SVG/SVGZ through usvg + resvg: ImageIO has no SVG codec here. The vector is rasterized at
+/// the requested size (up to 2048 px) instead of one fixed bitmap size.
+fn svg(path: &Path, max_side: u32) -> Option<Bgra> {
+    let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
+    if ext != "svg" && ext != "svgz" {
+        return None;
+    }
+    let data = std::fs::read(path).ok()?;
+    let mut opt = resvg::usvg::Options::default();
+    opt.fontdb_mut().load_system_fonts();
+    let tree = resvg::usvg::Tree::from_data(&data, &opt).ok()?;
+    let size = tree.size();
+    let (w, h) = (size.width(), size.height());
+    if w <= 0. || h <= 0. {
+        return None;
+    }
+    let target = max_side.clamp(1, 2048) as f32;
+    let scale = target / w.max(h);
+    let pw = ((w * scale).round() as u32).max(1);
+    let ph = ((h * scale).round() as u32).max(1);
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(pw, ph)?;
+    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    let mut data = pixmap.take();
+    for px in data.chunks_exact_mut(4) {
+        // tiny-skia keeps premultiplied alpha; ours is straight
+        let a = px[3] as u32;
+        if a != 0 && a != 255 {
+            for c in 0..3 {
+                px[c] = ((px[c] as u32 * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
+        px.swap(0, 2); // RGBA -> the BGRA every decoder here gives
+    }
+    Some(Bgra { width: pw, height: ph, data })
+}
+
+fn svg_size(path: &Path) -> Option<(u32, u32)> {
+    let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
+    if ext != "svg" && ext != "svgz" {
+        return None;
+    }
+    let data = std::fs::read(path).ok()?;
+    let tree = resvg::usvg::Tree::from_data(&data, &resvg::usvg::Options::default()).ok()?;
+    let size = tree.size();
+    Some(((size.width().round() as u32).max(1), (size.height().round() as u32).max(1)))
+}
+
 /// The picture's size without decoding it (a header read).
 pub fn dimensions(path: &Path) -> Option<(u32, u32)> {
+    if let Some(s) = svg_size(path) {
+        return Some(s);
+    }
     source(path).and_then(|s| properties(&s)).map(|(w, h, o)| if (5..=8).contains(&o) { (h, w) } else { (w, h) })
         .or_else(|| image::image_dimensions(path).ok().filter(|(w, h)| *w > 0 && *h > 0))
 }
 
 /// Decodes the first frame, at most `max_side` pixels on its longer side, with its EXIF facts.
 pub fn decode_full(path: &Path, max_side: u32) -> anyhow::Result<Decoded> {
+    if let Some(pixels) = svg(path, max_side) {
+        let (width, height) = (pixels.width, pixels.height);
+        return Ok(Decoded { frames: vec![(pixels, 0)], orientation: 1, exif: Vec::new(), width, height });
+    }
     let (pixels, w, h, native_orientation) = match native(path, max_side) {
         Some(decoded) => decoded,
         None => {

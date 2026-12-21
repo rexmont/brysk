@@ -97,11 +97,19 @@ fn load_recent(limit: usize) -> Vec<Recent> {
     out
 }
 
+#[cfg(target_os = "macos")]
+mod cloud;
+
 /// Cloud folders (OneDrive, Dropbox, iCloud, Google Drive) and WSL distributions.
 fn load_cloud_and_wsl() -> Vec<Pinned> {
     let mut out = Vec::new();
     let mut add = |title: String, path: PathBuf, icon: L| {
-        if path.is_dir() && !out.iter().any(|p: &Pinned| p.path == path) {
+        if path.is_dir() && !out.iter().any(|p: &Pinned| {
+            #[cfg(target_os = "macos")]
+            { cloud::same_folder(&p.path, &path) }
+            #[cfg(not(target_os = "macos"))]
+            { p.path == path }
+        }) {
             out.push(Pinned { title, path, icon });
         }
     };
@@ -113,6 +121,10 @@ fn load_cloud_and_wsl() -> Vec<Pinned> {
     if let Some(home) = dirs::home_dir() {
         let icloud = if cfg!(target_os = "macos") { home.join("Library/Mobile Documents/com~apple~CloudDocs") } else { home.join("iCloudDrive") };
         add("iCloud Drive".into(), icloud, L::Cloud);
+        #[cfg(target_os = "macos")]
+        for (title, path) in cloud::providers(&home.join("Library/CloudStorage")) {
+            add(title, path, L::Cloud);
+        }
         add("Dropbox".into(), home.join("Dropbox"), L::Cloud);
     }
     if let Some(local) = dirs::data_local_dir() {

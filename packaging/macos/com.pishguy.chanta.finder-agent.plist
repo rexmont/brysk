@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.rexmont.brysk.finder-agent</string>
+    <string>com.pishguy.chanta.finder-agent</string>
     <key>BundleProgram</key>
-    <string>Contents/MacOS/brysk-finder-agent</string>
+    <string>Contents/MacOS/chanta-finder-agent</string>
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
@@ -15,6 +15,6 @@
     <key>ProcessType</key>
     <string>Interactive</string>
     <key>AssociatedBundleIdentifiers</key>
-    <array><string>com.rexmont.brysk</string></array>
+    <array><string>com.pishguy.chanta</string></array>
 </dict>
 </plist>

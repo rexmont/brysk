@@ -58,6 +58,9 @@ pub struct OpState {
     question: Option<Question>,
     /// A folder the finished card offers to open.
     open_dest: Option<std::path::PathBuf>,
+    /// Where a transfer reads from and writes to (the first source and the destination), for
+    /// the transfer dialog.
+    places: Option<(std::path::PathBuf, std::path::PathBuf)>,
     /// What the undo stack's top must hold for this operation to be undone from its card: a path it made.
     undo_mark: Option<Arc<std::sync::Mutex<Option<std::path::PathBuf>>>>,
 }
@@ -100,6 +103,7 @@ impl OpState {
             collapsed: false,
             question: None,
             open_dest: None,
+            places: None,
             undo_mark: None,
         }
     }
@@ -314,6 +318,19 @@ impl Ops {
     // The state changes below take no window or context so they can be tested; the methods after
     // them are the thin callers the buttons use.
 
+    /// Pauses (`resume` false) or resumes every running operation at once: the transfer dialog's
+    /// one button. Operations already in that state are left alone.
+    pub(crate) fn set_all_paused(&mut self, resume: bool, cx: &mut Context<Self>) {
+        let ids: Vec<u64> = self.ops.iter().filter(|o| o.phase == OpPhase::Running).map(|o| o.id).collect();
+        for id in ids {
+            let now = self.ops.iter().find(|o| o.id == id).map(|o| o.paused.load(Ordering::Relaxed)).unwrap_or(resume);
+            if now == resume {
+                self.pause_toggled(id);
+            }
+        }
+        cx.notify();
+    }
+
     fn pause_toggled(&mut self, id: u64) {
         if let Some(op) = self.ops.iter_mut().find(|o| o.id == id) {
             let now_paused = !op.paused.load(Ordering::Relaxed);
@@ -444,6 +461,8 @@ pub(crate) struct OpView {
     pub stage: Stage,
     pub collapsed: bool,
     pub open_dest: Option<std::path::PathBuf>,
+    /// Source and destination of a transfer, when it has them.
+    pub places: Option<(std::path::PathBuf, std::path::PathBuf)>,
     pub can_undo: bool,
     pub action: Option<ResultAction>,
     pub brief: xfer::Brief,
@@ -472,7 +491,10 @@ impl OpState {
             title: self.title.clone(),
             current: self.current.clone(),
             phase: self.phase.clone(),
-            frac: (self.total > 0).then(|| (self.done as f32 / self.total as f32).clamp(0.0, 1.0)),
+            // the engine's units, else the bytes (an engine that counts only bytes reports no unit total)
+            frac: (self.total > 0)
+                .then(|| (self.done as f32 / self.total as f32).clamp(0.0, 1.0))
+                .or_else(|| (b.1 > 0).then(|| (b.0 as f32 / b.1 as f32).clamp(0.0, 1.0))),
             bytes: (b.1 > 0).then_some(b),
             pace,
             bars: if stage == Stage::Running { self.stats.bars(self.secs()) } else { Vec::new() },
@@ -481,6 +503,7 @@ impl OpState {
             stage,
             collapsed: self.collapsed,
             open_dest: self.open_dest.clone(),
+            places: self.places.clone(),
             can_undo,
             action: self.action.clone(),
             brief: xfer::Brief { running, noticed: ran_ms >= xfer::CARD_APPEAR_MS, asking: question.is_some(), failed: matches!(self.phase, OpPhase::Failed(_)), dismissed: self.dismissed },
@@ -647,8 +670,14 @@ pub fn start_with_id(
                                 if t > 0 {
                                     op.total = t;
                                     op.done = d;
-                                    op.stats.update(op.started.elapsed().as_secs_f64(), (d, t), op.bytes.get());
                                 }
+                                // the byte count alone is enough for the speed, the chart and the time left: an engine
+                                // that reports no unit total (the macOS copy sends 0) still gets them
+                                let b = op.bytes.get();
+                                if t > 0 || b.1 > 0 {
+                                    op.stats.update(op.started.elapsed().as_secs_f64(), (d, t), b);
+                                }
+
                                 if cur.is_some() {
                                     op.current = cur;
                                 }
@@ -876,7 +905,20 @@ fn transfer_inner(
     let arrived = Arc::new(std::sync::Mutex::new(Vec::<std::path::PathBuf>::new()));
     let landed = arrived.clone();
     let top = dest.clone();
-    let on_done: Option<OnDone> = after.map(|f| -> OnDone { Box::new(move |_, cx: &mut App| f(std::mem::take(&mut *arrived.lock().unwrap()), cx)) });
+    // what a cancel leaves behind: how many items were already copied or moved, so the user can
+    // be asked whether they stay (see `ask_after_cancel`)
+    let left = Arc::new(std::sync::Mutex::new(None::<(usize, bool)>));
+    let left_after = left.clone();
+    let mut after = after;
+    let on_done: Option<OnDone> = Some(Box::new(move |_, cx: &mut App| {
+        if let Some(f) = after.take() {
+            f(std::mem::take(&mut *arrived.lock().unwrap()), cx);
+        }
+        let (n, cancelled) = left_after.lock().unwrap().unwrap_or((0, false));
+        if cancelled && n > 0 {
+            ask_after_cancel(n, cx);
+        }
+    }));
     // the strip's sentence, what the finished card opens, and the mark that tells its "Geri al" which undo record is its own
     let words = match kind {
         Transfer::Copy => t!("{items} kopyalanıyor: {dest}"),
@@ -885,6 +927,8 @@ fn transfer_inner(
     .replace("{items}", &crate::i18n::items(sources.len()))
     .replace("{dest}", &short(&dest));
     let open_dest = dest.clone();
+    let from = sources.first().cloned();
+    let to = dest.clone();
     let mark = Arc::new(std::sync::Mutex::new(None::<std::path::PathBuf>));
     let marker = mark.clone();
     let id = start_with_id(cx, title, move |t| {
@@ -897,7 +941,13 @@ fn transfer_inner(
         } else {
             fileops::transfer_tracked(kind, &sources, &dest, t.clone())
         };
+        // a cancel is not a failure (the engine says so with its own error)
+        let r = match r {
+            Err(e) if e.downcast_ref::<rf_win::hash::Cancelled>().is_some() => Ok(false),
+            other => other,
+        };
         let pairs = t.results.lock().unwrap().clone();
+        *left.lock().unwrap() = Some((pairs.len(), t.cancel.load(Ordering::Relaxed)));
         // what now sits directly in the destination: the new item, or the folder a merge went into
         let mut tops: Vec<std::path::PathBuf> = Vec::new();
         for (_, dst) in &pairs {
@@ -916,6 +966,33 @@ fn transfer_inner(
         r
     }, on_done);
     set_extras(cx, id, Some(words), Some(open_dest), record.then_some(mark));
+    if let Some(from) = from {
+        set_places(cx, id, from, to);
+    }
+}
+
+/// After a cancelled transfer that had already copied or moved `n` items: ask whether they stay
+/// at the destination or are undone (a copy's copies deleted, a move's items moved back).
+fn ask_after_cancel(n: usize, cx: &mut App) {
+    use crate::prompt::{Button, Kind};
+    let Some(w) = cx.active_window().or_else(|| cx.windows().first().copied()) else { return };
+    let message = format!("{} {}", crate::i18n::items(n), t!("öğe hedefe aktarıldı. Hedefte kalsın mı, yoksa geri alınsın mı?"));
+    let _ = w.update(cx, |_, window, cx| {
+        crate::prompt::show(
+            t!("Aktarım iptal edildi"),
+            Some(message),
+            None,
+            vec![
+                Button::new(t!("Hedefte kalsın"), Kind::Primary, |_, _, _| Ok(())),
+                Button::new(t!("Geri al"), Kind::Normal, |_, _, cx| {
+                    crate::undo::undo(cx);
+                    Ok(())
+                }),
+            ],
+            window,
+            cx,
+        );
+    });
 }
 
 /// Words for the strip, a folder for the finished card to open, and the mark that tells the
@@ -927,6 +1004,17 @@ pub fn set_extras(cx: &mut App, id: u64, words: Option<String>, open_dest: Optio
             op.words = words;
             op.open_dest = open_dest;
             op.undo_mark = undo_mark;
+        }
+        cx.notify();
+    });
+}
+
+/// Source and destination of an operation, for the transfer dialog (the places it works between).
+pub fn set_places(cx: &mut App, id: u64, from: std::path::PathBuf, to: std::path::PathBuf) {
+    let Some(entity) = cx.try_global::<OpsGlobal>().map(|g| g.0.clone()) else { return };
+    entity.update(cx, |ops, cx| {
+        if let Some(op) = ops.ops.iter_mut().find(|o| o.id == id) {
+            op.places = Some((from, to));
         }
         cx.notify();
     });
@@ -1933,10 +2021,13 @@ pub fn sync_popup(ops: &Entity<Ops>, cx: &mut App) {
 
 fn open_popup(ops: &Entity<Ops>, owner: AnyWindowHandle, cx: &mut App) -> Option<AnyWindowHandle> {
     // anchored under the title-bar button: right edge 8 px in from the window's
-    let (origin, width, dark, display) = owner
-        .update(cx, |_, w, cx| (w.bounds().origin, w.viewport_size().width, Palette::for_window(w).dark, crate::theme::popup_display(w, cx)))
+    let (origin, width, dark, display, titlebar_h) = owner
+        .update(cx, |_, w, cx| {
+            let p = Palette::for_window(w);
+            (w.bounds().origin, w.viewport_size().width, p.dark, crate::theme::popup_display(w, cx), p.titlebar_h())
+        })
         .ok()?;
-    let top = theme::TITLEBAR_H + px(44.);
+    let top = titlebar_h + px(44.);
     let x = origin.x + width - px(8. + FLYOUT_W);
     let bounds = Bounds::new(point(x, origin.y + top), size(px(FLYOUT_W), px(120.)));
     let opts = WindowOptions {
@@ -2098,8 +2189,8 @@ fn panel(ops: &Entity<Ops>, p: &Palette, cx: &App) -> Div {
 fn update_row(p: &Palette) -> Option<AnyElement> {
     use crate::installer::State;
     let (title, detail, pct, ready) = match crate::installer::state() {
-        State::Downloading(v, pct) => (t!("Brysk {v} indiriliyor").replace("{v}", &v), format!("%{pct}"), Some(pct), false),
-        State::Ready(v) => (t!("Brysk {v} hazır").replace("{v}", &v), t!("Yeniden başlatınca kurulur").to_string(), None, true),
+        State::Downloading(v, pct) => (t!("Çanta {v} indiriliyor").replace("{v}", &v), format!("%{pct}"), Some(pct), false),
+        State::Ready(v) => (t!("Çanta {v} hazır").replace("{v}", &v), t!("Yeniden başlatınca kurulur").to_string(), None, true),
         _ => return None,
     };
     Some(
@@ -2168,9 +2259,9 @@ pub fn update_toast(p: &Palette, picker: bool) -> Option<AnyElement> {
     let important = crate::installer::is_important(&v);
     let (edge, sign) = if important { (p.danger, L::TriangleAlert) } else { (p.accent, L::RefreshCw) };
     let (title, line) = if important {
-        (t!("Önemli güncelleme: Brysk {v}").replace("{v}", &v), t!("Önemli düzeltmeler içeriyor. Şimdi yeniden başlatın.").to_string())
+        (t!("Önemli güncelleme: Çanta {v}").replace("{v}", &v), t!("Önemli düzeltmeler içeriyor. Şimdi yeniden başlatın.").to_string())
     } else {
-        (t!("Brysk {v} hazır").replace("{v}", &v), t!("Yeniden başlatınca kurulur").to_string())
+        (t!("Çanta {v} hazır").replace("{v}", &v), t!("Yeniden başlatınca kurulur").to_string())
     };
     Some(
         div()

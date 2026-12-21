@@ -163,7 +163,7 @@ impl FolderSizeCache {
         let mut rows = rows;
         rows.sort_unstable_by_key(|r| r.0);
         let skip = rows.len().saturating_sub(limit);
-        let mut text = String::from("Brysk foldersizes 1\n");
+        let mut text = String::from("Chanta foldersizes 1\n");
         for (_, k, s) in rows[skip..].iter() {
             let _ = std::fmt::Write::write_fmt(
                 &mut text,

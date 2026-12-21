@@ -1,7 +1,8 @@
 //! A small Fluent dialog (title, message, optional text box, buttons) drawn by the app, so
-//! questions look like the rest of Brysk instead of a Win32 message box. One at a time;
+//! questions look like the rest of Çanta instead of a Win32 message box. One at a time;
 //! the workspace of its window paints it on top.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -44,6 +45,8 @@ pub struct Choice {
     pub label: SharedString,
     pub options: Vec<SharedString>,
     pub selected: Rc<std::cell::Cell<usize>>,
+    /// Shown only while this says so; re-checked on every redraw, so one choice can follow another's selection.
+    pub visible: Option<Rc<dyn Fn() -> bool>>,
 }
 
 pub struct Check {
@@ -51,11 +54,69 @@ pub struct Check {
     pub checked: Rc<std::cell::Cell<bool>>,
 }
 
+/// HSV (hue in degrees 0..360, saturation and value 0..1) as 0xRRGGBB.
+fn hsv_color(h: f32, s: f32, v: f32) -> u32 {
+    let h = h.rem_euclid(360.);
+    let (s, v) = (s.clamp(0., 1.), v.clamp(0., 1.));
+    let c = v * s;
+    let x = c * (1. - ((h / 60.) % 2. - 1.).abs());
+    let m = v - c;
+    let (r, g, b) = match (h / 60.) as u32 {
+        0 => (c, x, 0.),
+        1 => (x, c, 0.),
+        2 => (0., c, x),
+        3 => (0., x, c),
+        4 => (x, 0., c),
+        _ => (c, 0., x),
+    };
+    let f = |v: f32| ((v + m).clamp(0., 1.) * 255.).round() as u32;
+    f(r) << 16 | f(g) << 8 | f(b)
+}
+
+/// 0xRRGGBB as HSV (hue in degrees 0..360, saturation and value 0..1).
+fn color_hsv(c: u32) -> (f32, f32, f32) {
+    let f = |v: u32| (v & 0xFF) as f32 / 255.;
+    let (r, g, b) = (f(c >> 16), f(c >> 8), f(c));
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let d = max - min;
+    let h = if d == 0. {
+        0.
+    } else if max == r {
+        60. * (((g - b) / d).rem_euclid(6.))
+    } else if max == g {
+        60. * ((b - r) / d + 2.)
+    } else {
+        60. * ((r - g) / d + 4.)
+    };
+    (h, if max == 0. { 0. } else { d / max }, max)
+}
+
+/// Which bar of the colour field a drag is on.
+#[derive(Clone, Copy, PartialEq)]
+enum Drag {
+    Hue,
+    Square,
+}
+
+/// A colour field in a dialog: a hue bar over a saturation/value square, with a hex box.
+struct ColorField {
+    /// HSV as the square and the bar show it.
+    hsv: Rc<Cell<(f32, f32, f32)>>,
+    /// The hex box is being set from the field: its change is not the user's.
+    syncing: Rc<Cell<bool>>,
+    input: Entity<InputState>,
+    /// The bars' places in the window, as last painted.
+    hue_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    square_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
 pub struct DialogView {
     title: SharedString,
     message: Option<SharedString>,
     error: Option<SharedString>,
     input: Option<Entity<InputState>>,
+    /// A colour field under the text box, when the dialog asks for a colour.
+    color: Option<ColorField>,
     choices: Vec<Choice>,
     check: Option<Check>,
     buttons: Vec<Button>,
@@ -91,12 +152,12 @@ pub fn show_with(
     window: &mut Window,
     cx: &mut App,
 ) {
-    show_inner(title, message, input, false, choices, None, buttons, window, cx)
+    show_inner(title, message, input, false, choices, None, None, buttons, window, cx)
 }
 
 /// A notice with one optional, large checkbox.
 pub fn show_check(title: impl Into<SharedString>, message: Option<String>, check: Check, buttons: Vec<Button>, window: &mut Window, cx: &mut App) {
-    show_inner(title, message, None, false, Vec::new(), Some(check), buttons, window, cx)
+    show_inner(title, message, None, false, Vec::new(), Some(check), None, buttons, window, cx)
 }
 
 /// A plain notice with one button.
@@ -129,7 +190,27 @@ pub fn ask(title: impl Into<SharedString>, message: String, window: &mut Window,
 
 /// A dialog whose text box hides what is typed (passwords).
 pub fn show_secret(title: impl Into<SharedString>, message: Option<String>, placeholder: String, buttons: Vec<Button>, window: &mut Window, cx: &mut App) {
-    show_inner(title, message, Some((String::new(), placeholder)), true, Vec::new(), None, buttons, window, cx)
+    show_inner(title, message, Some((String::new(), placeholder)), true, Vec::new(), None, None, buttons, window, cx)
+}
+
+/// A colour picker dialog: a hue bar, a saturation/value square and a hex box. `apply` gets
+/// the chosen opaque colour (0xRRGGBB) when the user saves.
+pub fn show_color(title: impl Into<SharedString>, current: u32, apply: impl Fn(u32, &mut App) + 'static, window: &mut Window, cx: &mut App) {
+    let hsv = Rc::new(Cell::new(color_hsv(current)));
+    let apply: Rc<dyn Fn(u32, &mut App)> = Rc::new(apply);
+    let buttons = vec![
+        Button::new(crate::t!("Kaydet"), Kind::Primary, {
+            let hsv = hsv.clone();
+            let apply = apply.clone();
+            move |_, _, cx| {
+                let (h, s, v) = hsv.get();
+                apply(hsv_color(h, s, v), cx);
+                Ok(())
+            }
+        }),
+        Button::cancel(),
+    ];
+    show_inner(title, None, None, false, Vec::new(), None, Some(hsv), buttons, window, cx);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -140,27 +221,47 @@ fn show_inner(
     masked: bool,
     choices: Vec<Choice>,
     check: Option<Check>,
+    hsv: Option<Rc<Cell<(f32, f32, f32)>>>,
     buttons: Vec<Button>,
     window: &mut Window,
     cx: &mut App,
 ) {
     let restore = window.focused(cx);
     let view = cx.new(|cx| {
-        let input = input.map(|(initial, placeholder)| {
-            cx.new(|cx| {
-                let mut s = InputState::new(window, cx).placeholder(placeholder).masked(masked);
-                s.set_value(initial, window, cx);
-                s
-            })
+        let color = hsv.map(|hsv| {
+            let (h, s, v) = hsv.get();
+            let input = cx.new(|cx| {
+                let mut i = InputState::new(window, cx).placeholder("#RRGGBB");
+                i.set_value(format!("#{:06X}", hsv_color(h, s, v)), window, cx);
+                i
+            });
+            ColorField { hsv, syncing: Rc::new(Cell::new(false)), input, hue_bounds: Default::default(), square_bounds: Default::default() }
         });
+        let input = match &color {
+            Some(c) => Some(c.input.clone()),
+            None => input.map(|(initial, placeholder)| {
+                cx.new(|cx| {
+                    let mut s = InputState::new(window, cx).placeholder(placeholder).masked(masked);
+                    s.set_value(initial, window, cx);
+                    s
+                })
+            }),
+        };
         let sub = input.as_ref().map(|i| {
-            cx.subscribe_in(i, window, |this: &mut DialogView, _, ev: &InputEvent, window, cx| {
+            cx.subscribe_in(i, window, |this: &mut DialogView, input, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     this.press_primary(window, cx);
                 } else if let InputEvent::Change = ev {
+                    if let Some(color) = &this.color
+                        && !color.syncing.get()
+                        && let Some(hsv) = rf_win::accent::parse_hex(&input.read(cx).value()).map(color_hsv)
+                    {
+                        color.hsv.set(hsv);
+                    }
                     if this.error.take().is_some() {
                         cx.notify();
                     }
+                    cx.notify();
                 }
             })
         });
@@ -170,6 +271,7 @@ fn show_inner(
             message: message.map(Into::into),
             error: None,
             input,
+            color,
             choices,
             check,
             buttons,
@@ -242,6 +344,128 @@ impl DialogView {
             self.press(ix, window, cx);
         }
     }
+
+    /// Sets the colour from a press or a drag on the hue bar or the saturation/value square.
+    fn pick_color(&mut self, which: Drag, pos: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(color) = &self.color else { return };
+        let bounds = match which {
+            Drag::Hue => color.hue_bounds.get(),
+            Drag::Square => color.square_bounds.get(),
+        };
+        let Some(bounds) = bounds else { return };
+        let x = ((pos.x - bounds.origin.x) / bounds.size.width).clamp(0., 1.);
+        let y = ((pos.y - bounds.origin.y) / bounds.size.height).clamp(0., 1.);
+        let (h, s, v) = color.hsv.get();
+        let next = match which {
+            Drag::Hue => (x * 360., s, v),
+            Drag::Square => (h, x, 1. - y),
+        };
+        color.hsv.set(next);
+        if let Some(input) = &self.input {
+            color.syncing.set(true);
+            let hex = format!("#{:06X}", hsv_color(next.0, next.1, next.2));
+            input.update(cx, |i, cx| i.set_value(hex, window, cx));
+        }
+        cx.notify();
+    }
+
+    /// The colour field: a preview, the hue bar and the saturation/value square.
+    fn render_color(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let color = self.color.as_ref()?;
+        let (h, s, v) = color.hsv.get();
+        let (hue_bounds, square_bounds) = (color.hue_bounds.clone(), color.square_bounds.clone());
+        let now = hsv_color(h, s, v);
+        let hue_strip = h_flex().absolute().inset_0().children((0..6).map(|i| {
+            let a = i as f32 * 60.;
+            div().flex_1().h_full().bg(linear_gradient(
+                90.,
+                linear_color_stop(hsla(a / 360., 1., 0.5, 1.), 0.),
+                linear_color_stop(hsla((a + 60.) / 360., 1., 0.5, 1.), 1.),
+            ))
+        }));
+        Some(
+            v_flex()
+                .gap_2()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(div().size(px(24.)).rounded(px(4.)).border_1().border_color(p.border).bg(rgb(now)))
+                        .child(div().text_xs().text_color(p.text_secondary).child(format!("#{now:06X}"))),
+                )
+                .child(
+                    div()
+                        .id("dlg-hue")
+                        .relative()
+                        .h(px(16.))
+                        .w_full()
+                        .rounded(px(8.))
+                        .cursor_pointer()
+                        .child(hue_strip)
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .left(relative(h / 360.))
+                                .w(px(3.))
+                                .ml(px(-1.5))
+                                .rounded_full()
+                                .bg(white())
+                                .border_1()
+                                .border_color(p.border),
+                        )
+                        .child(canvas(move |bounds, _, _| hue_bounds.set(Some(bounds)), |_, _, _, _| {}).absolute().size_full())
+                        .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, window, cx| this.pick_color(Drag::Hue, ev.position, window, cx)))
+                        .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
+                            if ev.pressed_button == Some(MouseButton::Left) {
+                                this.pick_color(Drag::Hue, ev.position, window, cx);
+                            }
+                        })),
+                )
+                .child(
+                    div()
+                        .id("dlg-sl")
+                        .relative()
+                        .h(px(150.))
+                        .w_full()
+                        .rounded(px(6.))
+                        .overflow_hidden()
+                        .bg(hsla(h / 360., 1., 0.5, 1.))
+                        .child(div().absolute().inset_0().bg(linear_gradient(
+                            90.,
+                            linear_color_stop(white(), 0.),
+                            linear_color_stop(hsla(0., 0., 1., 0.), 1.),
+                        )))
+                        .child(div().absolute().inset_0().bg(linear_gradient(
+                            180.,
+                            linear_color_stop(hsla(0., 0., 0., 0.), 0.),
+                            linear_color_stop(black(), 1.),
+                        )))
+                        .child(
+                            div()
+                                .absolute()
+                                .left(relative(s))
+                                .top(relative(1. - v))
+                                .size(px(12.))
+                                .ml(px(-6.))
+                                .mt(px(-6.))
+                                .rounded_full()
+                                .border_2()
+                                .border_color(white())
+                                .shadow_sm(),
+                        )
+                        .child(canvas(move |bounds, _, _| square_bounds.set(Some(bounds)), |_, _, _, _| {}).absolute().size_full())
+                        .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, window, cx| this.pick_color(Drag::Square, ev.position, window, cx)))
+                        .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
+                            if ev.pressed_button == Some(MouseButton::Left) {
+                                this.pick_color(Drag::Square, ev.position, window, cx);
+                            }
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
 }
 
 impl Render for DialogView {
@@ -279,6 +503,9 @@ impl Render for DialogView {
         }
         let mut choice_rows = Vec::new();
         for (ci, c) in self.choices.iter().enumerate() {
+            if c.visible.as_ref().is_some_and(|v| !v()) {
+                continue;
+            }
             let mut seg = h_flex().p(px(2.)).gap(px(2.)).rounded(theme::RADIUS_SM).bg(p.content_bg).border_1().border_color(p.border);
             let cur = c.selected.get();
             for (oi, o) in c.options.iter().enumerate() {
@@ -389,6 +616,7 @@ impl Render for DialogView {
                             .gap_3()
                             .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(self.title.clone()))
                             .children(self.message.clone().map(|m| div().text_sm().text_color(p.text_secondary).child(m)))
+                            .children(self.render_color(&p, cx))
                             .children(self.input.as_ref().map(|i| {
                                 div()
                                     .h(px(34.))
@@ -430,6 +658,20 @@ fn main_button(kinds: &[Kind]) -> Option<usize> {
 #[cfg(test)]
 mod main_button_tests {
     use super::{Kind, main_button};
+
+    #[test]
+    fn a_colour_goes_to_hsv_and_back() {
+        for c in [0x000000u32, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0x73A8B8, 0x125C77, 0x8C3A3A, 0xF7630C] {
+            let (h, s, v) = super::color_hsv(c);
+            assert_eq!(super::hsv_color(h, s, v), c, "{c:06X}");
+        }
+        assert_eq!(super::color_hsv(0xFF0000).0, 0.);
+        assert!((super::color_hsv(0x00FF00).0 - 120.).abs() < 1e-4);
+        assert!((super::color_hsv(0x0000FF).0 - 240.).abs() < 1e-4);
+        assert_eq!(super::color_hsv(0x808080).1, 0., "a grey has no saturation");
+        assert_eq!(super::hsv_color(360., 1., 1.), 0xFF0000, "360 degrees is red again");
+        assert_eq!(super::hsv_color(0., 0., 0.), 0x000000);
+    }
 
     #[test]
     fn the_keyboard_goes_round_the_buttons() {

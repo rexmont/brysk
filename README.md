@@ -1,140 +1,146 @@
 <p align="center">
-  <img src="docs/readme/brysk-banner.png" alt="Brysk — a macOS file manager that stays responsive. Built with Rust." width="100%">
+  <img src="packaging/macos/Chanta.icon/Assets/Artwork.png" alt="Çanta — a fast macOS file manager built with Rust" width="128">
+</p>
+
+<h1 align="center">Çanta</h1>
+
+<p align="center">
+  A fast, native macOS file manager written in Rust — with an Aero-glass interface,
+  dual panes, embedded NTFS read/write, a built-in terminal and in-app updates.
 </p>
 
 <p align="center">
-  <a href="https://ko-fi.com/J3J3WWZKO" target="_blank" rel="noopener noreferrer">
-    <img height="36" src="https://storage.ko-fi.com/cdn/kofi6.png?v=6" border="0" alt="Support Brysk on Ko-fi">
-  </a>
+  <a href="LICENSE">MIT License</a> · macOS 13+ · Apple silicon &amp; Intel
 </p>
 
-# Brysk
+> **Name:** the app is called **Çanta** (Turkish for *bag*). In paths, binaries and
+> package identifiers it is written in ASCII as **`chanta`**.
 
-Website: [brysk.app](https://brysk.app)
+Çanta is an enhanced fork of [Brysk](https://github.com/rexmont/brysk), which is itself a
+macOS rework of [rustyfiles](https://github.com/gelenmedya/rustyfiles) by Özer Güzel.
+Çanta is **inspired by and built on Brysk** — it keeps the shared Rust core, native macOS
+layer and preview pipeline, and extends them with the features below. It is not affiliated
+with or endorsed by the upstream authors.
 
-Brysk is a **macOS-only file manager**, written in Rust, with an Explorer-inspired interface
-and a native macOS core. Based on [rustyfiles](https://github.com/gelenmedya/rustyfiles) by
-Özer Güzel, it has been **extensively reworked and extended for macOS**: a native filesystem
-and file-operation layer, macOS system integration, a rebuilt preview pipeline, and substantial
-performance and interface changes.
+## Features
 
-> **Version: 0.1.1.** Requires macOS 13 or later. Releases are universal (Apple silicon + Intel)
-> Developer ID builds, notarised and stapled as DMGs.
+### Interface and navigation
 
-## Why Brysk
+- **Aero glass interface** — optional Windows 7–style glass frame with orbs, a
+  customizable command bar gradient (edge and middle colours), glass strength, blur,
+  window opacity, text colour and app accent, all editable in Settings.
+- **Tabs and split panes** — split a tab into two panes, each with its own sidebar; open
+  the other pane on any folder, duplicate tabs, or open a folder in a new tab.
+- **Views** — details (with sortable columns and grouping), grid, columns, cards and
+  list; saved shelf, preview pane and per-folder zoom.
+- **Keyboard-first** — `Enter` opens a folder or launches a file, `Cmd+Left` / `Cmd+Right`
+  go back and forward, `Cmd+[` / `Cmd+]` also navigate, plus macOS Command shortcuts and
+  Explorer-style keys side by side. Rename with `F2`.
+- **Session restore, tabs, history** and a command palette.
 
-- Tabs and **split panes**, details / grid / column views, grouping, a shelf and a preview pane.
-- A fast **name index** with live FSEvents updates, application search and Chrome/Edge bookmarks.
-- **DirectLook** previews with Space: images, video with sound, PDF, text/code, archives and more.
-- A macOS-native **copy/move engine**: progress, pause/resume, verification, speed limit,
-  Finder-style `name copy` names and non-destructive keep-both clashes.
-- Finder tags, Trash with its own journal and undo, archives opened like folders, Git status,
-  folder sizes and disk usage.
-- Native menu bar, Dock/background reopen, native panels and Share sheet, Cmd shortcuts alongside
-  the Explorer keys, and 49 interface languages.
+### Files and power tools
 
-## Finder vs Brysk
+- **Own copy/move engine** — queue, verification, speed limit, Finder-style
+  `name copy` clashes (nothing is overwritten) and a Windows 7–inspired transfer dialog
+  with progress, live speed chart, per-item and pause-all controls. Cancelling asks
+  whether to keep partial items or undo them.
+- **NTFS read/write** — the ntfsmac runtime is bundled inside the app, so NTFS volumes
+  are auto-mounted for writing with no separate installation. Right-click an NTFS
+  volume and choose **“NTFS: mount for writing”**; a mounting indicator appears in the
+  sidebar while it connects (administrator approval is requested by macOS).
+- **Volume and disk usage** — 3D volume progress bars in the sidebar and Dashboard that
+  turn red above 90%, on-demand folder sizes and a disk-usage analyser.
+- **Network** — Bonjour discovery plus a LAN scan finds file servers (SMB/AFP/NFS);
+  connect to a server directly and browse mounted shares.
+- **Archives as folders** — open ZIP, 7z, tar and more like a directory, copy items out,
+  or extract in the background.
+- **Trash with its own journal and undo**, Finder tags, Git status column, bulk rename
+  with patterns, regex and find/replace.
+- **Quick Look–style preview** — press `Space` to preview images, video with sound, PDFs,
+  text/code, archives and more in a separate high-performance viewer.
 
-**Everyday browsing**
+### Terminal
 
-| | Finder | Brysk |
-|---|---|---|
-| Tabs | Yes | Yes |
-| Side-by-side panes | No | Yes — split the tab |
-| Views | Icons, list, columns, gallery | Details, grid, columns |
-| Quick preview | Quick Look | DirectLook (Space) |
-| Search | Spotlight, including file contents | Fast name index + live updates; apps and browser bookmarks; no content index |
-| Batch rename | Yes | Yes — patterns, find/replace, regex |
-| Network shares | SMB/AFP discovery | Mounted volumes only |
+- **Built-in terminal panel** (`Ctrl+\``) — a real PTY shell under the file list with a
+  resizable height (drag its top edge), selectable text, `Cmd+C` / `Cmd+V` clipboard
+  support, a filled blinking cursor and shell line-editing keys (`Option+Backspace`,
+  `Cmd+Backspace`, `Cmd+←/→`, `Cmd+K`). Font family and size are configurable in Settings.
 
-**Files and power features**
+### macOS integration
 
-| | Finder | Brysk |
-|---|---|---|
-| Copy / move | System engine, conflict prompt | Own engine: queue, pause, verify, speed limit; name clashes keep both |
-| Trash | All apps, Put Back | Own journal + undo; other apps' Trash items need Full Disk Access and are not listed |
-| Archives | Creates and extracts ZIP | Opens ZIP/7z/tar like folders and extracts them |
-| Finder tags | Yes | Read and written back to Finder |
-| Git | — | Status column, branch/sync, init/clone |
-| Folder size / disk usage | Get Info | On-demand size column and disk-usage view |
-| Open in Terminal / editor | Services | Context menu + status bar; editor auto-detected |
-| Shortcuts | macOS | macOS Cmd **and** Explorer Ctrl keys |
+- **Native menu bar**, Dock/background behaviour and Share sheet.
+- **Finder Dock-click helper (optional)** — opens Çanta when Finder's Dock icon is
+  clicked, including after Quit; toggle it in Settings.
+- **Menu-bar tray icon** — with a hierarchical Desktop folder tree (double-click opens a
+  folder in Çanta).
+- **DirectLook** — fast native previews and a gallery viewer.
+- **49 interface languages** (English, Turkish, Persian and more).
 
-Current builds include Sparkle for in-app updates: check in Settings → About,
-or use the title-bar **Update available** button when a newer build is found.
-See [macOS updates](docs/macos-updates.md).
+### Updates
 
-## Performance
-
-Latest recorded measurements on macOS 26 arm64. Application memory was measured in a release build
-with the search index enabled; the other measurements used debug builds.
-
-- **Folder opening:** longest measured UI-thread stall of **34–39 ms**.
-- **Search index:** **480k names** use **39 MB** of memory and a **22 MB** disk cache.
-- **Application memory:** approximately **208 MB RSS / 111 MB physical footprint**, with the index enabled.
-- **Thumbnails:** **40 MB** physical footprint for a 96-image grid; approximately **198 MB** after a 300-preview walk.
-- **Git:** **47 ms** for `git status` in a large repository.
-- **Undo/redo:** approximately **4 MB** additional memory for a 50-operation history.
-- **Idle CPU:** effectively zero.
+- **Auto-update via Sparkle** — installed release builds check the GitHub Releases feed
+  at `pishguy/chanta`, show an update badge when a newer build is available and download
+  and install it in-app. A manual **Check for Updates…** button is in Settings → About.
 
 ## Install
 
-Download the latest DMG from [Releases](https://github.com/rexmont/brysk/releases), open it and
-drag **Brysk** to Applications. The build is signed and notarised; no Gatekeeper bypass is needed.
+Download the latest release from
+[github.com/pishguy/chanta/releases](https://github.com/pishguy/chanta/releases), open the
+DMG and drag **Çanta** into Applications.
 
-Onboarding offers Finder Dock-click replacement with its checkbox selected by default. Continue
-applies the choice; it can also be changed in Settings → General. A small
-macOS-managed background helper opens Brysk even after **Quit (⌘Q)**. It needs Accessibility
-access and intercepts plain left-clicks only; right-clicks and modified clicks keep their usual
-Finder behavior. Turning the option off unregisters the helper. Native filesystem notifications
-restore Finder clicks if Brysk is moved or removed. There is no polling, system patch or SIP
-change. After granting Accessibility access, return to Brysk to activate the integration.
-
-The optional menu-bar icon is off by default and can be enabled in Settings → General.
-Settings → Advanced controls whether Brysk keeps running after its windows close; this is
-independent of the icon and Finder helper. **Quit (⌘Q)** exits Brysk.
+Updates after that are handled by the built-in updater (Sparkle).
 
 ## Build from source
 
-```sh
-git clone https://github.com/rexmont/brysk.git
-cd brysk
-./scripts/build-macos.sh          # → target/Brysk Debug.app
-open "target/Brysk Debug.app"
-```
-
-Debug builds use a separate app identity, settings folder and DirectLook instance. They leave
-Finder Dock integration, the global HyperSearch shortcut and release updates to the release app.
-
-For a release DMG (universal, Developer ID, notarised):
+Requires macOS 13+, Xcode command-line tools and Rust (stable):
 
 ```sh
-UNIVERSAL=1 \
-BRYSK_DEVELOPER_ID='Developer ID Application: …' \
-BRYSK_NOTARY_PROFILE='<notarytool keychain profile>' \
-./scripts/package-macos.sh        # → dist/Brysk-<version>.dmg
+git clone https://github.com/pishguy/chanta.git
+cd chanta
+./scripts/build-macos.sh            # → target/Chanta Debug.app
+open "target/Chanta Debug.app"
 ```
 
-Port notes: [`docs/port-macos.md`](docs/port-macos.md). Upstream sync:
-[`docs/upstream.md`](docs/upstream.md).
+Release build:
 
-## Known limits
+```sh
+PROFILE=release ./scripts/build-macos.sh   # → target/release/Chanta.app
+```
 
-- Trash lists items Brysk deleted; Finder/other-app items require Full Disk Access and are not
-  enumerated. The empty state explains this.
-- Name clashes keep both instead of asking replace/skip; nothing is overwritten.
-- Get Info is read-only (no permission or tag editing yet).
-- Finder Services/system-wide default-file-manager registration are not implemented; network locations must be mounted first.
-- Speed test and Folder organizer are Windows-only features and are not part of the macOS build.
+Debug builds use their own bundle identifier, settings folder and DirectLook instance, so
+they do not touch the installed release app.
+
+To re-vendor the bundled NTFS runtime after an ntfsmac update:
+
+```sh
+./scripts/vendor-ntfsmac.sh
+```
+
+## Keyboard shortcuts (highlights)
+
+| Action | Shortcut |
+| --- | --- |
+| Open folder / launch file | `Enter` |
+| Back / Forward | `Cmd+←` / `Cmd+→`, or `Cmd+[` / `Cmd+]` |
+| Up | `Cmd+↑` or `Alt+↑` |
+| New tab / close tab | `Cmd+T` / `Cmd+W` |
+| Split dual pane | `Ctrl+Shift+D` |
+| Terminal panel | `Ctrl+\`` |
+| Preview | `Space` |
+| Rename | `F2` |
+| Refresh | `Cmd+R` |
+| Settings | `Cmd+,` |
 
 ## Credits
 
-Brysk is based on [rustyfiles](https://github.com/gelenmedya/rustyfiles) by
-[Özer Güzel](https://github.com/gelenmedya). Brysk retains the original MIT licence and copyright notices.
+- [Brysk](https://github.com/rexmont/brysk) — the macOS fork whose work Çanta is inspired by
+  and built upon.
+- [rustyfiles](https://github.com/gelenmedya/rustyfiles) by Özer Güzel — the original
+  project Çanta ultimately derives from.
+- [Sparkle](https://github.com/sparkle-project/Sparkle) — macOS update framework.
+- [ntfsmac](https://github.com/khr898/ntfsmac) by Kaveen — embedded NTFS read/write runtime.
+- [finder-replace](https://github.com/mishamyrt/finder-replace) by Mikhail Khrustik — basis
+  of the Finder Dock-click integration.
 
-The Finder Dock-click integration is a Rust port of
-[finder-replace](https://github.com/mishamyrt/finder-replace) by Mikhail Khrustik, also MIT
-licensed. Its copyright and full permission notice are reproduced in [NOTICE](NOTICE).
-
-The full MIT licence, including the upstream copyright notice, is in [LICENSE](LICENSE).
-Project and third-party attribution is in [NOTICE](NOTICE); both files ship inside `Brysk.app`.
+All third-party notices are collected in [NOTICE](NOTICE) and the full MIT licence is in
+[LICENSE](LICENSE); both ship inside every `Chanta.app` bundle.

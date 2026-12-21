@@ -179,7 +179,7 @@ mod tests {
     #[test]
     fn custom_icon_keeps_its_real_name_and_shows_its_hidden_control_character() {
         use std::os::unix::ffi::OsStrExt;
-        let dir = std::env::temp_dir().join(format!("brysk-icon-name-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("chanta-icon-name-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let path = dir.join("Icon\r");
         std::fs::write(&path, b"icon").unwrap();
@@ -200,7 +200,7 @@ mod tests {
 
     #[test]
     fn utilities_redirects_only_an_empty_placeholder_not_custom_user_contents() {
-        let root = std::env::temp_dir().join(format!("brysk-utilities-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("chanta-utilities-{}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
         let user = root.join("user");
         let system = root.join("system");
@@ -216,7 +216,7 @@ mod tests {
 
     #[test]
     fn watcher_stats_use_the_disk_spelling_and_keep_symlink_identity() {
-        let dir = std::env::temp_dir().join(format!("brysk-stat-name-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("chanta-stat-name-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("report.txt"), b"x").unwrap();

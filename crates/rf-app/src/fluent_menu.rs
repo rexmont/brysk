@@ -1088,7 +1088,7 @@ impl Render for MenuView {
                     .top(px(y))
                     .w(px(W))
                     .rounded(theme::RADIUS)
-                    .bg(p.card_bg)
+                    .bg(theme::menu_fill(&p))
                     .border_1()
                     .border_color(p.border)
                     .shadow_lg()

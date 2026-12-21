@@ -178,7 +178,7 @@ impl LookManager {
         }) {
             Ok(h) => {
                 // The preview belongs to the separate DirectLook app: ordering its window front
-                // makes it appear above Brysk even when DirectLook is not the active app. The
+                // makes it appear above Çanta even when DirectLook is not the active app. The
                 // keyboard is not taken (unless "focus on open" is on), so arrow keys keep
                 // stepping the selection in the file list.
                 #[cfg(target_os = "macos")]

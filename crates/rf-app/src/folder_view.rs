@@ -238,6 +238,8 @@ pub enum FolderEvent {
     ToOtherPane(rf_win::fileops::Transfer, Vec<PathBuf>),
     /// Dual pane: show a folder in the other pane.
     OpenInOtherPane(Location),
+    /// Dual pane: close the pane this view is in (the split goes back to one pane).
+    ClosePane,
     OpenInNewWindow(Location),
     /// Space / Esc: open or close Quick Look for the focused item.
     QuickLook,
@@ -551,6 +553,9 @@ pub struct FolderView {
     _slow_task: Option<Task<()>>,
     /// Where a left-button press started on a row (for drag-out detection).
     drag_origin: Option<Point<Pixels>>,
+    /// A plain press inside a multi-selection: the row it was on. On release with no drag the
+    /// selection collapses to it (a drag keeps the whole selection, to carry it).
+    pending_collapse: Option<usize>,
     /// Rubber-band selection in list-content coordinates.
     marquee: Option<Marquee>,
     /// Type-to-select buffer and when it was last extended.
@@ -696,6 +701,7 @@ impl FolderView {
             renaming: None,
             _rename_sub: None,
             drag_origin: None,
+            pending_collapse: None,
             marquee: None,
             typeahead: (String::new(), Instant::now()),
             recycle: None,
@@ -880,11 +886,13 @@ impl FolderView {
 
     fn render_col_rows(&mut self, range: std::ops::Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = Palette::for_window(window);
+        let cut = cut_paths();
         let mut out = Vec::with_capacity(range.len());
         for vi in range {
             let Some(&ei) = self.visible.get(vi) else { break };
             let e = &self.entries[ei as usize];
             let selected = self.selected.contains(&ei);
+            let is_cut = !cut.is_empty() && self.path_of(ei).is_some_and(|p| cut.contains(&p));
             let cat = icons::category(e);
             let shell_icon = self.parent_of(ei).map(|d| d.to_path_buf()).and_then(|d| self.images.update(cx, |c, cx| c.icon(&d, e, cx)));
             let is_dir = e.is_dir();
@@ -899,6 +907,7 @@ impl FolderView {
                     .rounded(theme::RADIUS_SM)
                     .text_sm()
                     .relative()
+                    .when(is_cut, |d| d.opacity(0.45))
                     .when(selected, |d| d.bg(p.selection).child(theme::selection_pill(&p)))
                     .when(!selected, |d| d.hover(|s| s.bg(p.hover)))
                     .child(link_marked(
@@ -2580,6 +2589,7 @@ impl FolderView {
         let renamed = self.renamed.clone();
         let drop_bg = p.selection;
         let drop_border = p.accent;
+        let cut = cut_paths();
         let mut out = Vec::with_capacity(range.len());
         for row in range {
             let mut r = h_flex().w_full().h(self.grid_row_h()).gap(GRID_GAP).items_start();
@@ -2588,6 +2598,7 @@ impl FolderView {
                 let Some(&ei) = self.visible.get(vi) else { break };
                 let e = &self.entries[ei as usize];
                 let selected = self.selected.contains(&ei);
+                let is_cut = !cut.is_empty() && self.path_of(ei).is_some_and(|p| cut.contains(&p));
                 let cat = icons::category(e);
                 let dim = e.is_hidden() || e.is_cloud_placeholder();
                 // Settings → "Show thumbnails" off: the file type's icon instead of a preview
@@ -2711,6 +2722,7 @@ impl FolderView {
                     .flex_shrink_0()
                     .h(row_h - px(4.))
                     .rounded(theme::RADIUS)
+                    .when(is_cut, |d| d.opacity(0.45))
                     // tiles: quiet fill + a thin accent outline (a pill would read as a crop)
                     .when(selected, |d| d.bg(p.selection).border_1().border_color(p.selection_border))
                     .when(!selected, |d| d.border_1().border_color(transparent_black()))
@@ -2746,6 +2758,7 @@ impl FolderView {
         let was_renaming = self.renaming.is_some();
         let had_focus = window.is_window_active() && self.focus.is_focused(window);
         let was_only = self.visible.get(vi).is_some_and(|ei| self.selected.len() == 1 && self.selected.contains(ei));
+        self.pending_collapse = None;
         self.slow_click = None;
         if self.renaming.is_some() {
             self.cancel_rename(window, cx);
@@ -2802,8 +2815,13 @@ impl FolderView {
         } else if !self.selected.contains(&ei) {
             self.select_only(vi);
         } else {
-            // Clicking inside an existing multi-selection keeps it (so it can be dragged).
+            // Clicking inside an existing multi-selection keeps it (so it can be dragged), and
+            // on release without a drag it collapses to this item (Finder's behaviour: the user
+            // "releases the mouse and clicks a file, and the selection does not go away").
             self.cursor = Some(vi);
+            if plain {
+                self.pending_collapse = Some(vi);
+            }
         }
         self.drag_origin = Some(ev.position);
         // Explorer: a click on the name of the item that was already the only one selected
@@ -2865,6 +2883,7 @@ impl FolderView {
                 .on_drag(paths, move |_, offset, _, cx| {
                     let ghost = me.update(cx, |v, cx| {
                         v.drag_origin = None;
+                        v.pending_collapse = None;
                         v.slow_click = None;
                         let settings = cx.global::<crate::settings::Settings>();
                         let (thumbs, show_ext) = (settings.show_thumbnails, settings.show_extensions);
@@ -3919,6 +3938,7 @@ impl FolderView {
         let (col_tags, col_git, col_sync) = (vis.tags, vis.git, vis.sync);
         // columns for Windows properties: None (and nothing else below runs) when the user has added none
         let prop_ctx = self.props_row_ctx(cx);
+        let cut = cut_paths();
         let mut shown: Option<(usize, usize)> = None;
         let mut out = Vec::with_capacity(range.len());
         for r in range {
@@ -3984,6 +4004,8 @@ impl FolderView {
             let is_cursor = self.cursor == Some(vi);
             let cat = icons::category(e);
             let dim = e.is_hidden() || e.is_cloud_placeholder();
+            // cut items show faded (as Explorer does), copies stay at full opacity
+            let is_cut = !cut.is_empty() && self.path_of(ei).is_some_and(|p| cut.contains(&p));
             let name: SharedString = crate::rtl::display_text(&row_name(e, show_ext, renamed.as_ref())).into();
             let shell_icon = self
                 .parent_of(ei)
@@ -4152,6 +4174,7 @@ impl FolderView {
                 .items_center()
                 .text_sm()
                 .relative()
+                .when(is_cut, |d| d.opacity(0.45))
                 .when(selected, |d| d.bg(p.selection).child(theme::selection_pill_joined(&p, sel_above, sel_below)))
                 .when(!selected, |d| d.hover(|s| s.bg(p.hover)))
                 .when(is_cursor && selected && self.selected.len() > 1, |d| {
@@ -4454,6 +4477,13 @@ impl FolderView {
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                            // a press inside a multi-selection that was no drag: one item stays
+                            if let Some(vi) = this.pending_collapse.take()
+                                && this.drag_origin.is_some()
+                                && this.marquee.is_none()
+                            {
+                                this.select_only(vi);
+                            }
                             this.drag_origin = None;
                             if this.marquee.take().is_some() {
                                 cx.notify();
@@ -4575,7 +4605,6 @@ impl FolderView {
                 && matches!(&d.kind, rf_win::drives::DriveKind::Removable | rf_win::drives::DriveKind::Optical);
             let eject_root = d.root.clone();
             let frac = d.used_fraction();
-            let bar_color = if frac > 0.9 { p.danger } else { p.accent };
             drive_grid = drive_grid.child(
                 card(("drive", i).into())
                     .child(
@@ -4588,14 +4617,7 @@ impl FolderView {
                                     .flex_1()
                                     .gap_1()
                                     .child(div().text_sm().child(crate::places::drive_name(&d)))
-                                    .child(
-                                        div()
-                                            .h(px(6.))
-                                            .w_full()
-                                            .rounded_full()
-                                            .bg(p.pressed)
-                                            .child(div().h_full().rounded_full().bg(bar_color).w(relative(frac))),
-                                    )
+                                    .child(crate::theme::volume_bar(p, frac))
                                     .child(div().text_xs().text_color(p.text_secondary).child(if d.total > 0 {
                                         format!("{} {} / {}", format::size(d.free), t!("boş"), format::size(d.total))
                                     } else {
@@ -5017,6 +5039,11 @@ fn shown_new_name(name: &str, is_dir: bool, package: bool, show_ext: bool) -> St
 }
 
 /// The name a row shows: the entry's own, or the name it is getting while its rename is under way (`FolderView::renamed`).
+/// Paths on the clipboard as a cut (to show them faded, Explorer style).
+fn cut_paths() -> HashSet<PathBuf> {
+    rf_win::clipboard::cut_files().into_iter().collect()
+}
+
 fn row_name(e: &Entry, show_ext: bool, renamed: Option<&(Arc<str>, Arc<str>)>) -> String {
     match renamed {
         Some((old, new)) if *e.name == **old => shown_new_name(new, e.is_dir(), e.is_package(), show_ext),
@@ -5252,7 +5279,7 @@ pub(crate) fn open_in_background(path: PathBuf, cx: &mut App) {
         // FTP: download to a temp copy, then open that
         let path = if rf_win::ftp::is_ftp(&path) {
             let name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
-            let dir = std::env::temp_dir().join("Brysk-ftp");
+            let dir = std::env::temp_dir().join("Chanta-ftp");
             let _ = std::fs::create_dir_all(&dir);
             let local = dir.join(name);
             if let Err(e) = rf_win::ftp::download(&path.to_string_lossy(), &local) {

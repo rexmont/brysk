@@ -2,8 +2,8 @@
 //!
 //! Files are put on the general pasteboard as `public.file-url` items, which the Finder and
 //! every other app read; a paste reads them back. macOS has no "cut" marker on the pasteboard,
-//! so a cut from Brysk is remembered here together with the pasteboard's change count: a paste
-//! inside Brysk moves the files, while a copy (or another app's write) is a plain copy.
+//! so a cut from Çanta is remembered here together with the pasteboard's change count: a paste
+//! inside Çanta moves the files, while a copy (or another app's write) is a plain copy.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -41,7 +41,7 @@ pub fn sequence() -> u32 {
 }
 
 /// Puts `paths` on the pasteboard as file URLs. A `Move` is remembered until the pasteboard is
-/// written again, so Brysk's own paste moves the files the user cut.
+/// written again, so Çanta's own paste moves the files the user cut.
 pub fn set_files(_owner: HWND, paths: &[PathBuf], kind: Transfer) -> anyhow::Result<()> {
     let pb = NSPasteboard::generalPasteboard();
     pb.clearContents();
@@ -59,6 +59,21 @@ pub fn set_files(_owner: HWND, paths: &[PathBuf], kind: Transfer) -> anyhow::Res
     Ok(())
 }
 
+/// The files Çanta cut, while the pasteboard still holds what this app wrote there.
+/// Empty when the clipboard holds a copy or another app wrote to it since.
+pub fn cut_files() -> Vec<PathBuf> {
+    let pb = NSPasteboard::generalPasteboard();
+    match cut().lock().unwrap().as_ref() {
+        Some((count, paths)) if *count == pb.changeCount() => paths.clone(),
+        _ => Vec::new(),
+    }
+}
+
+/// Forgets the cut mark (after the cut items were pasted), so they no longer look cut.
+pub fn clear_cut() {
+    *cut().lock().unwrap() = None;
+}
+
 /// Whether the pasteboard holds files that can be pasted here.
 pub fn has_files() -> bool {
     let pb = NSPasteboard::generalPasteboard();
@@ -70,7 +85,7 @@ pub fn can_paste() -> bool {
     has_files()
 }
 
-/// The files on the pasteboard and whether Brysk cut them (a move) or they are a copy.
+/// The files on the pasteboard and whether Çanta cut them (a move) or they are a copy.
 pub fn get_files(_owner: HWND) -> anyhow::Result<Option<(Vec<PathBuf>, Transfer)>> {
     let pb = NSPasteboard::generalPasteboard();
     let Some(items) = pb.pasteboardItems() else { return Ok(None) };

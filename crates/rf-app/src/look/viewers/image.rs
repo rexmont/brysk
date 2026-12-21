@@ -77,6 +77,22 @@ impl Viewer for ImageViewer {
     fn take_loaded(&mut self, loaded: crate::look::viewer::Loaded) {
         self.dims = *loaded.downcast::<Option<(u32, u32)>>().expect("image dimensions");
     }
+    /// The arrow keys walk the folder's pictures (as the strip and the side arrows do).
+    fn on_key(&mut self, key: &str, _mods: &Modifiers, _window: &mut Window, cx: &mut App) -> bool {
+        let delta = match key {
+            "left" | "up" => -1,
+            "right" | "down" => 1,
+            _ => return false,
+        };
+        let Some(v) = self.view.clone() else { return false };
+        v.update(cx, |iv, cx| {
+            if iv.gallery.len() <= 1 {
+                return false;
+            }
+            iv.step(delta, cx);
+            true
+        })
+    }
     fn render(&mut self, _window: &mut Window, _cx: &mut App) -> AnyElement {
         self.view.as_ref().map_or_else(|| div().into_any_element(), |v| v.clone().into_any_element())
     }
@@ -360,6 +376,82 @@ impl ImageView {
         self.step_to(pos, cx);
     }
 
+    /// The picture's own menu (a right click on it): previous/next, open, open with, show in
+    /// Finder, copy, save.
+    fn context_menu(&mut self, pos: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::fluent_menu::{Item, Menu, MenuIcon};
+        let path = self.path.clone();
+        let mut items = Vec::new();
+        if self.gallery.len() > 1 {
+            let me = cx.entity();
+            let me2 = me.clone();
+            items.push(Item::action(t!("Önceki resim"), MenuIcon::Lucide(L::ChevronLeft), move |_, cx| {
+                me.update(cx, |v, cx| v.step(-1, cx));
+            }).hint("←"));
+            items.push(Item::action(t!("Sonraki resim"), MenuIcon::Lucide(L::ChevronRight), move |_, cx| {
+                me2.update(cx, |v, cx| v.step(1, cx));
+            }).hint("→"));
+            items.push(Item::Separator);
+        }
+        let p = path.clone();
+        items.push(Item::action(t!("Aç"), MenuIcon::Lucide(L::ExternalLink), move |_, _| {
+            let p = p.clone();
+            rf_win::sta::run(move |_| {
+                if let Err(e) = rf_win::openrules::open(&p) {
+                    log::warn!("look open: {e:#}");
+                }
+            });
+        }));
+        // "Open with" as a submenu, like Çanta's own: the apps used before for this type, then
+        // the application picker.
+        let mut with_items: Vec<Item> = crate::settings::open_with_recent(cx, &path)
+            .into_iter()
+            .map(|program| {
+                let p = path.clone();
+                Item::action(rf_core::openrules::program_label(&program), MenuIcon::Lucide(L::AppWindow), move |_, _| {
+                    let (p, program) = (p.clone(), program.clone());
+                    std::thread::spawn(move || {
+                        if let Err(e) = rf_win::openrules::open_in(&program, &p) {
+                            log::warn!("look open with {program:?}: {e:#}");
+                        }
+                    });
+                })
+            })
+            .collect();
+        let p = path.clone();
+        with_items.push(Item::action(t!("Başka bir uygulama seç"), MenuIcon::Lucide(L::LayoutGrid), move |_, _| {
+            let p = p.clone();
+            rf_win::sta::run(move |_| {
+                if let Err(e) = rf_win::shell::open_with(&p) {
+                    log::warn!("look open with: {e:#}");
+                }
+            });
+        }));
+        items.push(Item::sub(t!("Birlikte aç"), MenuIcon::Lucide(L::SquareArrowOutUpRight), with_items));
+        let p = path.clone();
+        items.push(Item::action(t!("Finder'da göster"), MenuIcon::Lucide(L::FolderSearch), move |_, _| {
+            let p = p.clone();
+            rf_win::sta::run(move |_| {
+                if let Err(e) = rf_win::shell::reveal(&p) {
+                    log::warn!("look reveal: {e:#}");
+                }
+            });
+        }));
+        let p = path.clone();
+        items.push(Item::action(t!("Yolu kopyala"), MenuIcon::Lucide(L::Copy), move |_, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(p.to_string_lossy().into_owned()));
+        }));
+        let me = cx.entity();
+        let me2 = me.clone();
+        items.push(Item::action(t!("Panoya kopyala"), MenuIcon::Lucide(L::Image), move |_, cx| {
+            me.update(cx, |v, cx| v.copy(cx));
+        }));
+        items.push(Item::action(t!("PNG olarak kaydet…"), MenuIcon::Lucide(L::Save), move |_, cx| {
+            me2.update(cx, |v, cx| v.save_png(cx));
+        }));
+        crate::fluent_menu::show(Menu { quick: Vec::new(), items }, pos, window, cx);
+    }
+
     /// Decodes the strip pictures near the current one (a wide folder does not decode itself all).
     fn load_strip(&mut self, cx: &mut Context<Self>) {
         const AROUND: usize = 24;
@@ -603,6 +695,7 @@ impl Render for ImageView {
                 }
                 v.drag = Some(((f32::from(ev.position.x), f32::from(ev.position.y)), v.offset));
             }))
+            .on_mouse_down(MouseButton::Right, cx.listener(|v, ev: &MouseDownEvent, window, cx| v.context_menu(ev.position, window, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|v, _: &MouseUpEvent, _, _| v.drag = None))
             .on_mouse_move(cx.listener(|v, ev: &MouseMoveEvent, _, cx| {
                 if let Some((start, from)) = v.drag {

@@ -1,7 +1,7 @@
 use gpui_kit::*;
 
 gpui_kit::actions!(
-    Brysk,
+    Chanta,
     [
         GoBack,
         GoForward,
@@ -130,7 +130,7 @@ pub fn bind_user(cx: &mut App) {
     let map = cx.global::<crate::settings::Settings>().keybindings.clone();
     let mut bindings = Vec::new();
     for (keys, action) in map {
-        let name = if action.contains("::") { action.clone() } else { format!("Brysk::{action}") };
+        let name = if action.contains("::") { action.clone() } else { format!("Chanta::{action}") };
         match cx.build_action(&name, None) {
             Ok(a) => match KeyBinding::load(&keys, a, None, false, None, cx) {
                 Ok(b) => bindings.push(b),
@@ -178,6 +178,9 @@ pub fn bind(cx: &mut App) {
             KeyBinding::new("cmd-shift-.", ToggleHidden, None),
             KeyBinding::new("cmd-[", GoBack, None),
             KeyBinding::new("cmd-]", GoForward, None),
+            // Finder's Back/Forward: Command+Left / Command+Right
+            KeyBinding::new("cmd-left", GoBack, None),
+            KeyBinding::new("cmd-right", GoForward, None),
             KeyBinding::new("cmd-up", GoUp, None),
             KeyBinding::new("cmd-shift-h", GoHome, None),
             KeyBinding::new("cmd-shift-g", GoToFolder, None),
@@ -237,10 +240,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("backspace", GoBack, f),
         KeyBinding::new("f5", Refresh, None),
         KeyBinding::new("ctrl-r", Refresh, None),
-        #[cfg(not(target_os = "macos"))]
         KeyBinding::new("enter", OpenSelected, f),
-        #[cfg(target_os = "macos")]
-        KeyBinding::new("enter", RenameItem, f),
         KeyBinding::new("down", SelectNext, f),
         KeyBinding::new("up", SelectPrev, f),
         KeyBinding::new("home", SelectFirst, f),

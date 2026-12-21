@@ -178,6 +178,15 @@ fn drives_from_mounts(mounts: &[libc::statfs]) -> Vec<Drive> {
     out
 }
 
+/// The room left on the volume that holds `path`, read now: the drive list is a snapshot, so a
+/// status bar showing its `free` would keep the value of the start-up after a delete.
+pub fn free_space_of(path: &std::path::Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut vfs: libc::statvfs = unsafe { std::mem::zeroed() };
+    (unsafe { libc::statvfs(c.as_ptr(), &mut vfs) } == 0).then(|| vfs.f_bavail as u64 * vfs.f_frsize as u64)
+}
+
 /// The startup volume, then physical volumes, then network mounts, each group sorted by name.
 pub fn list_drives() -> Vec<Drive> {
     let mut out = drives_from_mounts(&mount_snapshot());
@@ -328,5 +337,15 @@ mod tests {
     fn cached_kernel_snapshot_includes_the_startup_volume() {
         let drives = drives_from_mounts(&mount_snapshot());
         assert_eq!(drives.first().map(|d| d.root.as_path()), Some(Path::new("/")));
+    }
+
+    #[test]
+    fn the_free_space_is_read_now_from_the_volume_that_holds_the_path() {
+        // the folder a delete emptied is asked again, not remembered: the value is the live one
+        let root = free_space_of(Path::new("/")).expect("the startup volume answers");
+        assert!(root > 0);
+        let temp = std::env::temp_dir();
+        assert!(free_space_of(&temp).is_some(), "a folder on a mounted volume answers");
+        assert_eq!(free_space_of(Path::new("/no/such/place/at/all")), None);
     }
 }

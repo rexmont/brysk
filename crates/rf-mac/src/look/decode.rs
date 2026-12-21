@@ -184,7 +184,7 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("brysk-look-{}-{name}", std::process::id()))
+        std::env::temp_dir().join(format!("chanta-look-{}-{name}", std::process::id()))
     }
 
     #[test]

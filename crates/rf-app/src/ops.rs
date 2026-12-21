@@ -226,11 +226,19 @@ impl FolderView {
             return;
         }
         // OpenClipboard can wait on other apps: never on the UI thread.
+        // (the views redraw once it landed: a cut is shown faded, a copy back to normal)
+        let (done_tx, done_rx) = oneshot::channel();
         rf_win::sta::run(move |owner| {
             if let Err(e) = rf_win::clipboard::set_files(owner, &paths, kind) {
                 log::warn!("clipboard: {e:#}");
             }
+            let _ = done_tx.send(());
         });
+        cx.spawn(async move |this, cx| {
+            let _ = done_rx.await;
+            let _ = this.update(cx, |_, cx| cx.refresh_windows());
+        })
+        .detach();
     }
 
     /// Ctrl+Shift+C: plain paths, one per line (Ctrl+Alt+C: with quotes, see `copy_path_with`).
@@ -407,7 +415,19 @@ impl FolderView {
                     });
                 };
                 match clip {
-                    Some((paths, kind)) => crate::status_center::transfer_then(cx, force.unwrap_or(kind), paths, dir, select),
+                    Some((paths, kind)) => {
+                        let kind = force.unwrap_or(kind);
+                        let moved = kind == Transfer::Move;
+                        let after = move |arrived: Vec<PathBuf>, cx: &mut App| {
+                            // the cut items moved: they are no longer faded
+                            if moved {
+                                rf_win::clipboard::clear_cut();
+                                cx.refresh_windows();
+                            }
+                            select(arrived, cx);
+                        };
+                        crate::status_center::transfer_then(cx, kind, paths, dir, after);
+                    }
                     None => crate::status_center::paste_virtual(cx, dir, select),
                 }
             });
@@ -508,7 +528,7 @@ impl FolderView {
                 self.set_reselect(name);
             } else {
                 let name = crate::archive_view::unique_name(t!("Yeni metin belgesi"), ".txt", &taken);
-                let tmp = std::env::temp_dir().join(format!("Brysk-new-{}", std::process::id()));
+                let tmp = std::env::temp_dir().join(format!("Çanta-new-{}", std::process::id()));
                 let file = tmp.join(&name);
                 if std::fs::create_dir_all(&tmp).and_then(|_| std::fs::write(&file, b"")).is_ok() {
                     crate::archive_view::add_into(cx, archive, std::path::PathBuf::from(inner), vec![file]);

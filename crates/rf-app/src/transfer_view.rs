@@ -61,16 +61,15 @@ pub(crate) fn surface(mode: TransferProgress, status_bar_on: bool, picker: bool)
     match mode {
         TransferProgress::StatusBar if status_bar_on => Surface::Strip,
         TransferProgress::StatusBar | TransferProgress::FloatingCard => Surface::Card,
-        TransferProgress::StatusCenter => Surface::Nothing,
+        // the dialog is drawn over the window (see `dialog`), not as a strip or a card
+        TransferProgress::StatusCenter | TransferProgress::Dialog => Surface::Nothing,
     }
 }
 
-/// Whether a conflict question opens its dialog at once. With a strip or a card the question
-/// is on them, and the dialog (whose backdrop would cover them) opens only from "Seç…". With
-/// the Status Center only there is nothing else to ask on, and with no window at all the
-/// dialog's code answers for itself.
-pub(crate) fn question_in_dialog(mode: TransferProgress, any_window: bool) -> bool {
-    mode == TransferProgress::StatusCenter || !any_window
+/// A conflict question always opens the modal dialog: the strip and the card keep showing the
+/// operation's progress, while "replace / skip / keep both" is asked in the middle of the window.
+pub(crate) fn question_in_dialog(_mode: TransferProgress, _any_window: bool) -> bool {
+    true
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -233,7 +232,8 @@ fn bar(p: &Palette, frac: Option<f32>, color: Hsla, w: Option<f32>) -> Div {
 fn icon_button(id: impl Into<ElementId>, p: &Palette, icon: L, tip: &'static str, on_click: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
     div()
         .id(id)
-        .size(px(22.))
+        // 2 px more above and below the icon (the press area, not the glyph)
+        .size(px(30.))
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -243,7 +243,7 @@ fn icon_button(id: impl Into<ElementId>, p: &Palette, icon: L, tip: &'static str
         .cursor_pointer()
         .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx))
         .hover(|s| s.bg(p.pressed).text_color(p.text))
-        .child(Icon::new(icon).size(px(12.)))
+        .child(Icon::new(icon).size(px(14.)))
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             on_click(window, cx)
@@ -254,8 +254,9 @@ fn icon_button(id: impl Into<ElementId>, p: &Palette, icon: L, tip: &'static str
 fn text_button(id: impl Into<ElementId>, p: &Palette, label: impl Into<SharedString>, primary: bool, on_click: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
     div()
         .id(id)
-        .h(px(22.))
-        .px_2()
+        // 2 px more above and below the label than the text needs
+        .h(px(32.))
+        .px_3()
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -646,6 +647,196 @@ fn running_card(ops: &Entity<Ops>, p: &Palette, v: &OpView, shell: Stateful<Div>
         .child(h_flex().gap_2().items_end().child(div().flex_1().children(bars)).child(pause).child(cancel))
 }
 
+// ---------------------------------------------------------------------------------------------
+// The Windows 7 style transfer dialog
+// ---------------------------------------------------------------------------------------------
+
+thread_local! {
+    /// Operations the user put the dialog away for: it comes back for a new one.
+    static DIALOG_HIDDEN: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The transfer dialog (the "Aktarım penceresi" setting): every running copy, move or delete in
+/// one Win7-style panel - an overall bar with the summed speed and a chart, then a row per
+/// operation with its places, its own bar, speed and pause. A Win11 count in a Win7 dress: one
+/// dialog for many transfers, the app's own palette (Aero included) on it.
+pub(crate) fn dialog(ops: &Entity<Ops>, p: &Palette, cx: &App) -> Option<AnyElement> {
+    let views = ops.read(cx).views();
+    let running: Vec<OpView> = views.into_iter().filter(|v| matches!(v.stage, Stage::Running | Stage::Asking)).collect();
+    if running.is_empty() {
+        DIALOG_HIDDEN.with(|h| h.borrow_mut().clear());
+        return None;
+    }
+    if DIALOG_HIDDEN.with(|h| {
+        let hidden = h.borrow();
+        running.iter().all(|v| hidden.contains(&v.id))
+    }) {
+        return None;
+    }
+    let n = running.len();
+    // overall: bytes when the engine counts them, else the mean of the operations' bars
+    let (done, total) = running.iter().filter_map(|v| v.bytes).fold((0u64, 0u64), |a, b| (a.0 + b.0, a.1 + b.1));
+    let frac = if total > 0 {
+        Some(done as f32 / total as f32)
+    } else {
+        let f: Vec<f32> = running.iter().filter_map(|v| v.frac).collect();
+        (!f.is_empty()).then(|| f.iter().sum::<f32>() / f.len() as f32)
+    };
+    let speed: f64 = running.iter().filter_map(|v| v.pace.speed).sum();
+    let eta = running.iter().filter_map(|v| v.pace.eta_secs).fold(0.0f64, f64::max);
+    let paused_all = running.iter().all(|v| v.paused);
+    let accent = if paused_all { p.text_tertiary } else { p.accent };
+    let pct = frac.map(|f| crate::i18n::pct(f * 100.0)).unwrap_or_default();
+    let bytes = (total > 0).then(|| bytes_text((done, total)));
+    let pace = [(speed >= 1.0).then(|| speed_text(speed)), (eta > 0.0).then(|| eta_text(eta))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    // one chart for all: the operations' bars averaged, the last minute
+    let longest = running.iter().map(|v| v.bars.len()).max().unwrap_or(0);
+    let graph: Vec<f32> = (0..longest)
+        .map(|i| {
+            let xs: Vec<f32> = running.iter().filter_map(|v| v.bars.get(i).copied()).collect();
+            if xs.is_empty() { 0. } else { xs.iter().sum::<f32>() / xs.len() as f32 }
+        })
+        .collect();
+
+    let hide = {
+        let ids: Vec<u64> = running.iter().map(|v| v.id).collect();
+        icon_button("dlg-hide", p, L::X, t!("Gizle"), move |_, cx| {
+            DIALOG_HIDDEN.with(|h| *h.borrow_mut() = ids.clone());
+            cx.refresh_windows();
+        })
+    };
+    let title = if n == 1 {
+        running[0].words.clone()
+    } else {
+        format!("{} · +{}", running[0].words, n - 1)
+    };
+    let item = |v: &OpView| {
+        let id = v.id as usize;
+        let accent = if v.paused { p.text_tertiary } else { p.accent };
+        let pause = {
+            let ops = ops.clone();
+            let vid = v.id;
+            icon_button(("dlg-pause", id), p, if v.paused { L::Play } else { L::Pause }, if v.paused { t!("Devam et") } else { t!("Duraklat") }, move |_, cx| {
+                ops.update(cx, |o, cx| o.toggle_pause(vid, cx))
+            })
+        };
+        let cancel = {
+            let ops = ops.clone();
+            let vid = v.id;
+            icon_button(("dlg-cancel", id), p, L::X, t!("İptal"), move |_, cx| ops.update(cx, |o, cx| o.cancel_op(vid, cx)))
+        };
+        let pct = v.frac.map(|f| crate::i18n::pct(f * 100.0)).unwrap_or_default();
+        let pace = [v.pace.speed.filter(|s| *s >= 1.0).map(speed_text), v.pace.eta_secs.map(eta_text)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        // each place on its own line: one long "from → to" line had its middle cut, which took the source's name
+        let places = v.places.as_ref().map(|(from, to)| {
+            let line = |label: &'static str, path: &std::path::Path| {
+                div().text_xs().text_color(p.text_secondary).overflow_hidden().whitespace_nowrap().child(xfer::middle_truncate(&format!("{label} {}", path.display()), 78))
+            };
+            v_flex().gap_0p5().child(line(t!("Kaynak:"), from)).child(line(t!("Hedef:"), to))
+        });
+        v_flex()
+            .gap_1()
+            .p_2()
+            .rounded(theme::RADIUS_SM)
+            .bg(p.hover)
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(Icon::new(if v.paused { L::Pause } else { L::LoaderCircle }).size(px(14.)).text_color(accent))
+                    .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_sm().font_weight(FontWeight::SEMIBOLD).child(v.title.clone()))
+                    .child(pause)
+                    .child(cancel),
+            )
+            .children(places)
+            .children(v.current.clone().map(|c| div().text_xs().text_color(p.text_secondary).overflow_hidden().whitespace_nowrap().child(xfer::middle_truncate(&c, 84))))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(div().flex_1().child(bar(p, v.frac, accent, None)))
+                    .child(div().w(px(40.)).text_xs().text_right().child(pct))
+                    .child(div().w(px(150.)).flex_shrink_0().whitespace_nowrap().text_xs().text_right().text_color(p.text_secondary).child(if v.paused { t!("Duraklatıldı").to_string() } else { pace })),
+            )
+    };
+    let pause_all = {
+        let ops = ops.clone();
+        let ids: Vec<u64> = running.iter().map(|v| v.id).collect();
+        let resume = paused_all;
+        text_button("dlg-pause-all", p, if paused_all { t!("Tümünü sürdür") } else { t!("Tümünü duraklat") }, false, move |_, cx| {
+            let _ = &ids;
+            ops.update(cx, |o, cx| o.set_all_paused(resume, cx))
+        })
+    };
+    let details = {
+        let ops = ops.clone();
+        text_button("dlg-details", p, t!("Ayrıntılar"), false, move |window, cx| open_center(&ops, window, cx))
+    };
+    Some(
+        div()
+            .id("transfer-dialog")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                v_flex()
+                    .id("transfer-dialog-panel")
+                    .w(px(560.))
+                    // a fixed height: the dialog must not grow and shrink as the chart, the pace or
+                    // the number of operations changes (the user: "its height keeps changing")
+                    .h(px(380.))
+                    .overflow_hidden()
+                    .p_4()
+                    .gap_3()
+                    .rounded(theme::RADIUS)
+                    .bg(p.card_bg)
+                    .border_1()
+                    .border_color(p.border)
+                    .shadow_lg()
+                    .text_color(p.text)
+                    // a press on the dialog is not also a press on the list under it
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(Icon::new(L::ArrowRightLeft).size(px(16.)).text_color(p.accent))
+                            .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
+                            .child(hide),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(div().flex_1().child(bar(p, frac, accent, None).h(px(8.))))
+                            .child(div().w(px(44.)).text_xs().text_right().child(pct)),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .text_xs()
+                            .text_color(p.text_secondary)
+                            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(bytes.unwrap_or_default()))
+                            .child(div().flex_shrink_0().child(if paused_all { t!("Duraklatıldı").to_string() } else { pace })),
+                    )
+                    // the chart keeps its room even before the first bar: the dialog's height is fixed
+                    .child(
+                        h_flex().h(px(28.)).gap(px(2.)).items_end().children(graph.iter().map(|b| {
+                            div().w(px(6.)).h(px(28. * b.max(0.07))).rounded(px(1.5)).bg(accent).opacity(0.35 + 0.65 * b)
+                        })),
+                    )
+                    .child(div().h(px(1.)).bg(p.divider))
+                    .child(v_flex().id("dlg-list").flex_1().min_h_0().gap_2().overflow_y_scroll().children(running.iter().map(item)))
+                    .child(div().h(px(1.)).bg(p.divider))
+                    .child(h_flex().gap_2().items_center().child(div().flex_1()).child(details).child(pause_all)),
+            )
+            .into_any_element(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     // (not `use super::*`: the toolkit's glob brings an attribute named `test` that shadows the real one)
@@ -657,7 +848,8 @@ mod tests {
 
     #[test]
     fn the_setting_picks_where_the_progress_goes() {
-        use TransferProgress::{FloatingCard, StatusBar, StatusCenter};
+        use TransferProgress::{Dialog, FloatingCard, StatusBar, StatusCenter};
+        assert_eq!(surface(Dialog, true, false), Surface::Nothing, "the dialog is drawn over the window instead");
         assert_eq!(surface(StatusBar, true, false), Surface::Strip);
         assert_eq!(surface(FloatingCard, true, false), Surface::Card);
         assert_eq!(surface(StatusCenter, true, false), Surface::Nothing);
@@ -672,14 +864,12 @@ mod tests {
     }
 
     #[test]
-    fn a_question_opens_its_dialog_at_once_only_where_nothing_else_can_ask_it() {
+    fn a_question_always_opens_its_dialog() {
         use TransferProgress::{FloatingCard, StatusBar, StatusCenter};
-        assert!(question_in_dialog(StatusCenter, true));
-        assert!(!question_in_dialog(StatusBar, true), "the strip asks; its dialog would cover it");
-        assert!(!question_in_dialog(FloatingCard, true));
-        // no window at all: the dialog's own code answers the copy
-        assert!(question_in_dialog(StatusBar, false));
-        assert!(question_in_dialog(FloatingCard, false));
+        for m in [StatusCenter, StatusBar, FloatingCard] {
+            assert!(question_in_dialog(m, true));
+            assert!(question_in_dialog(m, false));
+        }
     }
 
     #[test]

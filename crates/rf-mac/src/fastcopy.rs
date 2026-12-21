@@ -322,6 +322,7 @@ fn copy_one(src: &Path, dst: &Path, size: u64, tracker: &Tracker) -> anyhow::Res
     let mut buf = vec![0u8; 1 << 20];
     let mut copied = 0u64;
     let started = std::time::Instant::now();
+    let mut last_report = std::time::Instant::now();
     loop {
         if tracker.cancel.load(Ordering::Relaxed) {
             drop(output);
@@ -339,6 +340,13 @@ fn copy_one(src: &Path, dst: &Path, size: u64, tracker: &Tracker) -> anyhow::Res
         copied += n as u64;
         let done = tracker.bytes.get().0 + n as u64;
         tracker.bytes.set(done, tracker.bytes.get().1);
+        // the byte counter moves per chunk, but the app hears of it only through `on_progress`:
+        // report now and then so the speed and the chart follow one big file too (0 units: the
+        // file counts have not changed)
+        if last_report.elapsed() >= std::time::Duration::from_millis(100) {
+            last_report = std::time::Instant::now();
+            (tracker.on_progress)(0, 0, None);
+        }
         let limit = tracker.limit.load(Ordering::Relaxed);
         if limit > 0 {
             // Keep the average rate at the limit.
@@ -402,8 +410,63 @@ fn verify_one(src: &Path, dst: &Path, verify: Verify) -> anyhow::Result<()> {
 
 // ------------------------------------------------------------------ transfer
 
-/// Copies or moves `sources` into `dest_dir`. Clashes keep both with Finder-style names; the
-/// operation never waits for a question and never overwrites.
+/// What a top-level source asks of `dest_dir`: the same-named place and whether it is a folder.
+fn check_target(src: &Path, dest_dir: &Path, kind: Transfer) -> anyhow::Result<(PathBuf, bool)> {
+    let name = src.file_name().ok_or_else(|| anyhow::anyhow!("ad yok: {}", src.display()))?;
+    let desired = dest_dir.join(name);
+    let src_dir = is_real_dir(src);
+    if src_dir {
+        let dest_canon = dest_dir.canonicalize().with_context(|| format!("{} okunamadı", dest_dir.display()))?;
+        let src_canon = src.canonicalize().with_context(|| format!("{} okunamadı", src.display()))?;
+        if dest_canon.starts_with(&src_canon) {
+            let verb = if kind == Transfer::Move { "taşınamaz" } else { "kopyalanamaz" };
+            anyhow::bail!("{}: bir klasör kendi içine {}", src.display(), verb);
+        }
+    }
+    Ok((desired, src_dir))
+}
+
+/// A top-level name clash, waiting for the user's replace / skip / keep-both answer.
+struct TopClash {
+    src: PathBuf,
+    desired: PathBuf,
+    copy_is_dir: bool,
+    conflict: Conflict,
+}
+
+/// Removes what is at `p` so a replacement can take its place.
+fn remove_destination(p: &Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(p) {
+        Ok(m) if m.file_type().is_dir() => std::fs::remove_dir_all(p),
+        Ok(_) => std::fs::remove_file(p),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Adds one source to the plan at `dst` (walking folders, keeping every clash bundled).
+fn plan_source(
+    src: &Path,
+    dst: &Path,
+    kind: Transfer,
+    reserved: &mut HashSet<PathBuf>,
+    dirs: &mut Vec<(PathBuf, PathBuf, bool)>,
+    files: &mut Vec<PlanFile>,
+    new_roots: &mut Vec<(PathBuf, PathBuf)>,
+    moved_dirs: &mut Vec<PathBuf>,
+) -> std::io::Result<()> {
+    if is_real_dir(src) && !exists(dst) {
+        new_roots.push((src.to_path_buf(), dst.to_path_buf()));
+    }
+    if kind == Transfer::Move && is_real_dir(src) {
+        moved_dirs.push(src.to_path_buf());
+    }
+    plan_walk(src, dst, dirs, files, reserved)
+}
+
+/// Copies or moves `sources` into `dest_dir`. When the tracker carries a question channel,
+/// top-level names already at the destination are asked about (replace / skip / keep both);
+/// without one, and for clashes inside merged folders, both are kept with Finder-style names.
 pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
     if sources.is_empty() {
         return Ok(true);
@@ -415,19 +478,78 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: A
     let mut moved_dirs = Vec::new();
     let mut new_roots = Vec::new();
     let mut reserved: HashSet<PathBuf> = HashSet::new();
-    for src in sources {
-        match top_target(src, dest_dir, kind, &reserved)? {
-            Some(dst) => {
-                if is_real_dir(src) && !exists(&dst) {
-                    new_roots.push((src.clone(), dst.clone()));
-                }
-                if kind == Transfer::Move && is_real_dir(src) {
-                    moved_dirs.push(src.clone());
-                }
-                plan_walk(src, &dst, &mut dirs, &mut files, &mut reserved)?;
+    let asking = tracker.ask.is_some();
+    if asking {
+        let mut direct: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut clashes: Vec<TopClash> = Vec::new();
+        for src in sources {
+            let (desired, src_dir) = check_target(src, dest_dir, kind)?;
+            let copy_is_dir = src_dir && !package_at(src);
+            if same_path(src, &desired) {
+                let dst = match kind {
+                    // Cut and paste in the same folder changes nothing.
+                    Transfer::Move => continue,
+                    // Paste a copy next to the original: "name copy".
+                    Transfer::Copy => keep_both(&desired, copy_is_dir, &reserved),
+                };
+                direct.push((src.clone(), dst));
+                continue;
             }
-            // A move into the folder the item is already in: already there, nothing to do.
-            None => {}
+            if exists(&desired) {
+                let sm = std::fs::symlink_metadata(src)?;
+                let dm = std::fs::symlink_metadata(&desired)?;
+                let conflict = Conflict {
+                    src: src.clone(),
+                    dst: desired.clone(),
+                    src_dir: sm.is_dir(),
+                    dst_dir: dm.is_dir(),
+                    src_size: if sm.is_dir() { 0 } else { sm.len() },
+                    dst_size: if dm.is_dir() { 0 } else { dm.len() },
+                    src_time: sm.modified().ok(),
+                    dst_time: dm.modified().ok(),
+                };
+                clashes.push(TopClash { src: src.clone(), desired, copy_is_dir, conflict });
+                continue;
+            }
+            let dst = if reserved.contains(&desired) { keep_both(&desired, copy_is_dir, &reserved) } else { desired };
+            direct.push((src.clone(), dst));
+        }
+        for (src, dst) in direct {
+            plan_source(&src, &dst, kind, &mut reserved, &mut dirs, &mut files, &mut new_roots, &mut moved_dirs)?;
+        }
+        if !clashes.is_empty() {
+            let list: Vec<Conflict> = clashes.iter().map(|c| c.conflict.clone()).collect();
+            let answers = match tracker.ask.as_ref() {
+                Some(ask) => ask(&list),
+                None => Some(vec![Resolve::KeepBoth; list.len()]),
+            };
+            // no answer (the dialog went away, or the operation was cancelled): copy nothing
+            let Some(answers) = answers else { return Ok(false) };
+            for (clash, answer) in clashes.into_iter().zip(answers.into_iter().chain(std::iter::repeat(Resolve::KeepBoth))) {
+                let r = if answer == Resolve::Replace && clash.conflict.mismatched() { Resolve::KeepBoth } else { answer };
+                match r {
+                    Resolve::Skip => {}
+                    Resolve::Replace if !reserved.contains(&clash.desired) => {
+                        remove_destination(&clash.desired)?;
+                        plan_source(&clash.src, &clash.desired, kind, &mut reserved, &mut dirs, &mut files, &mut new_roots, &mut moved_dirs)?;
+                    }
+                    // Replace when another incoming item already took the name, or KeepBoth
+                    Resolve::Replace | Resolve::KeepBoth => {
+                        let dst = keep_both(&clash.desired, clash.copy_is_dir, &reserved);
+                        plan_source(&clash.src, &dst, kind, &mut reserved, &mut dirs, &mut files, &mut new_roots, &mut moved_dirs)?;
+                    }
+                }
+            }
+        }
+    } else {
+        for src in sources {
+            match top_target(src, dest_dir, kind, &reserved)? {
+                Some(dst) => {
+                    plan_source(src, &dst, kind, &mut reserved, &mut dirs, &mut files, &mut new_roots, &mut moved_dirs)?;
+                }
+                // A move into the folder the item is already in: already there, nothing to do.
+                None => {}
+            }
         }
     }
 
@@ -516,7 +638,7 @@ pub fn move_back(from: &Path, to: &Path) -> anyhow::Result<()> {
         Err(e) => return Err(e.into()),
     }
     let parent = to.parent().ok_or_else(|| anyhow::anyhow!("ad yok"))?;
-    let stage = crate::fileops::unique_name(parent, ".brysk-undo", "");
+    let stage = crate::fileops::unique_name(parent, ".chanta-undo", "");
     std::fs::create_dir(&stage)?;
     let staged = stage.join("item");
     let result = (|| -> anyhow::Result<()> {
@@ -833,6 +955,99 @@ mod tests {
         assert_eq!(read(&dest.join("Photos")), b"a file, not a folder");
         assert_eq!(read(&dest.join("Photos copy/one.txt")), b"one");
     }
+
+    fn answering(r: Resolve) -> Arc<Tracker> {
+        let mut t = Tracker::new(Box::new(|_, _, _| {}), Arc::new(AtomicBool::new(false)));
+        t.ask = Some(Box::new(move |c| Some(vec![r; c.len()])));
+        Arc::new(t)
+    }
+
+    #[test]
+    fn replacing_a_conflicting_file_asks_and_overwrites() {
+        let d = scratch("ask-replace");
+        let src = d.join("src/a.txt");
+        let dest = d.join("dest");
+        std::fs::create_dir_all(src.parent().unwrap()).unwrap();
+        std::fs::write(&src, b"new").unwrap();
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("a.txt"), b"old").unwrap();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let mut t = Tracker::new(Box::new(|_, _, _| {}), Arc::new(AtomicBool::new(false)));
+        let a = asked.clone();
+        let (want_src, want_dst) = (src.clone(), dest.join("a.txt"));
+        t.ask = Some(Box::new(move |list| {
+            a.fetch_add(1, Ordering::Relaxed);
+            assert_eq!(list.len(), 1);
+            assert_eq!(list[0].src, want_src);
+            assert_eq!(list[0].dst, want_dst);
+            Some(vec![Resolve::Replace])
+        }));
+        assert!(transfer(Transfer::Copy, std::slice::from_ref(&src), &dest, Arc::new(t)).unwrap());
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
+        assert_eq!(read(&dest.join("a.txt")), b"new");
+        assert!(!dest.join("a copy.txt").exists());
+    }
+
+    #[test]
+    fn skipping_a_conflict_leaves_the_source_and_destination_alone() {
+        let d = scratch("ask-skip");
+        let src = d.join("src/a.txt");
+        let dest = d.join("dest");
+        std::fs::create_dir_all(src.parent().unwrap()).unwrap();
+        std::fs::write(&src, b"new").unwrap();
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("a.txt"), b"old").unwrap();
+        assert!(transfer(Transfer::Copy, std::slice::from_ref(&src), &dest, answering(Resolve::Skip)).unwrap());
+        assert_eq!(read(&dest.join("a.txt")), b"old");
+        assert!(!dest.join("a copy.txt").exists());
+        assert_eq!(read(&src), b"new");
+        assert!(transfer(Transfer::Move, std::slice::from_ref(&src), &dest, answering(Resolve::Skip)).unwrap());
+        assert!(src.exists(), "a skipped move leaves its source in place");
+    }
+
+    #[test]
+    fn keeping_both_a_conflict_makes_a_copy_name() {
+        let d = scratch("ask-both");
+        let src = d.join("src/a.txt");
+        let dest = d.join("dest");
+        std::fs::create_dir_all(src.parent().unwrap()).unwrap();
+        std::fs::write(&src, b"new").unwrap();
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("a.txt"), b"old").unwrap();
+        assert!(transfer(Transfer::Copy, std::slice::from_ref(&src), &dest, answering(Resolve::KeepBoth)).unwrap());
+        assert_eq!(read(&dest.join("a.txt")), b"old");
+        assert_eq!(read(&dest.join("a copy.txt")), b"new");
+    }
+
+    #[test]
+    fn replacing_a_conflicting_folder_asks_first_and_swaps_the_whole_tree() {
+        let d = scratch("ask-folder");
+        let src = d.join("src/Photos");
+        let dest = d.join("dest");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("new.txt"), b"new").unwrap();
+        std::fs::create_dir_all(dest.join("Photos")).unwrap();
+        std::fs::write(dest.join("Photos/old.txt"), b"old").unwrap();
+        assert!(transfer(Transfer::Move, std::slice::from_ref(&src), &dest, answering(Resolve::Replace)).unwrap());
+        assert_eq!(read(&dest.join("Photos/new.txt")), b"new");
+        assert!(!dest.join("Photos/old.txt").exists());
+        assert!(!src.exists());
+    }
+
+    #[test]
+    fn a_cancelled_question_copies_nothing() {
+        let d = scratch("ask-cancel");
+        let src = d.join("src/a.txt");
+        let dest = d.join("dest");
+        std::fs::create_dir_all(src.parent().unwrap()).unwrap();
+        std::fs::write(&src, b"new").unwrap();
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("a.txt"), b"old").unwrap();
+        let cancelled = asking(Arc::new(AtomicUsize::new(0)));
+        assert!(!transfer(Transfer::Copy, std::slice::from_ref(&src), &dest, cancelled).unwrap());
+        assert_eq!(read(&dest.join("a.txt")), b"old");
+        assert!(!dest.join("a copy.txt").exists());
+    }
 }
 
 #[cfg(test)]
@@ -841,7 +1056,7 @@ mod undo_tests {
 
     #[test]
     fn a_new_package_has_one_undo_record_and_a_move_restores_its_exact_name() {
-        let root = std::env::temp_dir().join(format!("brysk-undo-package-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("chanta-undo-package-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let app = root.join("Demo.app");
         std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();

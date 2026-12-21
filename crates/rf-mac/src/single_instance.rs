@@ -33,9 +33,9 @@ impl Drop for InstanceGuard {
 /// Separate default channels for debug and release; `RUSTYFILES_INSTANCE` can override either.
 pub fn instance_name() -> String {
     match std::env::var("RUSTYFILES_INSTANCE") {
-        Ok(n) if !n.is_empty() => format!("Brysk-{n}"),
-        _ if cfg!(debug_assertions) => "Brysk-Debug".to_string(),
-        _ => "Brysk".to_string(),
+        Ok(n) if !n.is_empty() => format!("Chanta-{n}"),
+        _ if cfg!(debug_assertions) => "Chanta-Debug".to_string(),
+        _ => "Chanta".to_string(),
     }
 }
 
@@ -91,12 +91,12 @@ mod freshness_tests {
     #[cfg(debug_assertions)]
     #[test]
     fn debug_app_does_not_use_the_release_socket() {
-        assert_ne!(super::socket_path(&super::instance_name()), super::socket_path("Brysk"));
+        assert_ne!(super::socket_path(&super::instance_name()), super::socket_path("Chanta"));
     }
 
     #[test]
     fn finds_the_process_behind_a_live_helper_socket() {
-        let app = format!("brysk-freshness-test-{}", std::process::id());
+        let app = format!("chanta-freshness-test-{}", std::process::id());
         let path = super::socket_path(&app);
         let _cleanup = super::InstanceGuard::new(path.clone());
         let _listener = std::os::unix::net::UnixListener::bind(path).unwrap();

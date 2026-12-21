@@ -180,6 +180,12 @@ impl SpeedHistory {
             self.buckets.push_back(0);
             self.at = ix;
         }
+        // A gap longer than the whole chart (a pause, a stalled copy) is not scrolled through as
+        // bars of zero: that threw the history away and the chart began again from nothing. The
+        // old bars stay, and the next reports go on after them.
+        if ix.saturating_sub(self.at) as usize > HISTORY_BARS {
+            self.at = ix;
+        }
         while self.at < ix {
             // a stretch with no report is a stretch of 0
             self.buckets.push_back(0);
@@ -209,12 +215,19 @@ impl SpeedHistory {
 }
 
 /// What a card shows of an operation's pace: bars from 0 to 1, the fastest at 1.
+///
+/// The running bar (the last one, still filling) does not set the scale: while it grows the
+/// finished bars would shrink under it, all moving with it (the user: "every previous line of
+/// the chart must stay fixed"). It is clamped at 1 instead; when it is a record the chart
+/// rescales once, as it finishes.
 pub fn normalized(bars: &[f64]) -> Vec<f32> {
-    let peak = bars.iter().copied().fold(0.0_f64, f64::max);
+    let finished = bars.len().saturating_sub(1);
+    let peak = bars[..finished].iter().copied().fold(0.0_f64, f64::max);
     if peak <= 0.0 {
-        return vec![0.0; bars.len()];
+        // nothing finished yet: the running bar is all there is, at its own scale
+        return bars.iter().map(|&b| if b > 0.0 { 1.0 } else { 0.0 }).collect();
     }
-    bars.iter().map(|&b| (b / peak) as f32).collect()
+    bars.iter().map(|&b| (b / peak).clamp(0.0, 1.0) as f32).collect()
 }
 
 /// Everything a view prints of one operation's pace.
@@ -873,6 +886,34 @@ mod tests {
         assert!(n[0] > 0.85);
         assert_eq!(normalized(&[0.0, 0.0]), vec![0.0, 0.0]);
         assert!(normalized(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_long_gap_keeps_the_chart_instead_of_scrolling_it_out_as_zeroes() {
+        let mut h = SpeedHistory::default();
+        let mut done = 0u64;
+        for i in 1..40 {
+            done += 100_000;
+            h.push(i as f64 * 0.1, done);
+        }
+        let before = h.bars(4.0);
+        assert!(before.len() >= 2 && before.iter().any(|b| *b > 0.));
+        // a pause of a minute: the report after it must not throw the old bars away
+        done += 100_000;
+        h.push(64.0, done);
+        let after = h.bars(64.0);
+        assert!(after.len() <= before.len() + 1, "no wall of zero bars: {after:?}");
+        assert!(after.iter().any(|b| *b > 0.), "the old bars stayed: {after:?}");
+    }
+
+    #[test]
+    fn the_running_bar_does_not_move_the_finished_ones() {
+        let a = normalized(&[1.0, 2.0, 0.5]);
+        let b = normalized(&[1.0, 2.0, 9.0]);
+        assert_eq!(&a[..2], &b[..2], "{a:?} {b:?}");
+        assert!(b[2] <= 1.0);
+        // one bar alone (nothing finished) is still drawn
+        assert_eq!(normalized(&[3.0]), vec![1.0]);
     }
 
     #[test]

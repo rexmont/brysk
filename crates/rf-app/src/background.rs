@@ -22,22 +22,24 @@ pub fn quitting() -> bool {
 
 fn labels() -> rf_win::tray::Labels {
     rf_win::tray::Labels {
-        tooltip: "Brysk".into(),
-        open: t!("Brysk'ı aç").into(),
+        tooltip: "Çanta".into(),
+        open: t!("Çanta'ı aç").into(),
         new_window: t!("Yeni pencere").into(),
         settings: t!("Ayarlar").into(),
         quit: if cfg!(target_os = "macos") { crate::i18n::tx("Çık", "Quit") } else { t!("Çıkış") }.into(),
+        desktop: t!("Masaüstü").into(),
+        open_folder: t!("Klasörü aç").into(),
     }
 }
 
-/// Bu süreç DirectLook: Brysk'ın bildirim alanı simgesi gösterilmez (DirectLook'un kendisi var).
+/// Bu süreç DirectLook: Çanta'ın bildirim alanı simgesi gösterilmez (DirectLook'un kendisi var).
 pub static DIRECTLOOK_PROCESS: AtomicBool = AtomicBool::new(false);
 
-/// This process is the dock (`Brysk --dock`): a side process like DirectLook, so it owns no tray icon, no name index and no
+/// This process is the dock (`Çanta --dock`): a side process like DirectLook, so it owns no tray icon, no name index and no
 /// hotkey, and does not start or stop the dock itself.
 pub static DOCK_PROCESS: AtomicBool = AtomicBool::new(false);
 
-/// A process that only helps the main Brysk (DirectLook, the dock) and must leave the machine-wide things to it.
+/// A process that only helps the main Çanta (DirectLook, the dock) and must leave the machine-wide things to it.
 pub fn side_process() -> bool {
     DIRECTLOOK_PROCESS.load(Ordering::Relaxed) || DOCK_PROCESS.load(Ordering::Relaxed)
 }
@@ -112,6 +114,14 @@ fn on_tray(e: rf_win::tray::TrayEvent, cx: &mut App) {
             }
         }
         TrayEvent::NewWindow => crate::open_main_window(Some(rf_core::Location::Home), None, None, cx),
+        // a folder of the menu-bar tree: open it where the app is (a window opens when none is)
+        #[cfg(target_os = "macos")]
+        TrayEvent::OpenPath(path) => {
+            cx.activate(true);
+            if !crate::workspace::route_ipc_shown(path.to_string_lossy().into_owned(), cx) {
+                crate::open_main_window(Some(rf_core::Location::Path(path)), None, None, cx);
+            }
+        }
         TrayEvent::Settings => {
             crate::workspace::show_settings(cx);
         }
@@ -128,7 +138,7 @@ fn on_tray(e: rf_win::tray::TrayEvent, cx: &mut App) {
     }
 }
 
-/// An operation ended: notify when it was long and Brysk is not in front.
+/// An operation ended: notify when it was long and Çanta is not in front.
 pub fn op_finished(ops: &Entity<Ops>, id: u64, cx: &mut App) {
     if !cx.global::<crate::settings::Settings>().notify_long_ops {
         return;

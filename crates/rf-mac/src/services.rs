@@ -1,5 +1,5 @@
 //! macOS Services: the context-menu actions other apps register with the system (Fileee's
-//! "Convert with Filee", for one). Finder shows them in its Services menu; Brysk lists the
+//! "Convert with Filee", for one). Finder shows them in its Services menu; Çanta lists the
 //! ones the user enabled for context menus and runs them on the selection.
 
 use std::path::PathBuf;
@@ -41,7 +41,7 @@ pub fn items() -> Vec<String> {
 
 /// Runs the service `title` on `paths`: its pasteboard holds them as file URLs.
 pub fn perform(title: &str, paths: &[PathBuf]) -> anyhow::Result<()> {
-    let pb = NSPasteboard::pasteboardWithName(&NSString::from_str("com.rexmont.brysk.services"));
+    let pb = NSPasteboard::pasteboardWithName(&NSString::from_str("com.pishguy.chanta.services"));
     pb.clearContents();
     let urls: Vec<Retained<NSURL>> =
         paths.iter().map(|p| NSURL::fileURLWithPath(&NSString::from_str(&p.to_string_lossy()))).collect();

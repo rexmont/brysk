@@ -1,11 +1,11 @@
-//! Sparkle owns update scheduling, verification and installation; Brysk supplies a quiet badge.
+//! Sparkle owns update scheduling, verification and installation; Çanta supplies a quiet badge.
 
 use gpui_kit::App;
 use rf_win::updater::Event;
 use std::sync::Mutex;
 
-pub const APP_ID: &str = "brysk";
-pub const REPO: &str = "https://github.com/rexmont/brysk";
+pub const APP_ID: &str = "chanta";
+pub const REPO: &str = "https://github.com/pishguy/chanta";
 pub const DONATE: &str = "https://ko-fi.com/J3J3WWZKO";
 
 #[derive(Debug, Clone, PartialEq, Eq)]

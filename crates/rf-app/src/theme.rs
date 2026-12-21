@@ -1,4 +1,4 @@
-//! Brysk palette: Windows 11 Fluent surfaces + SwiftUI-like softness
+//! Çanta palette: Windows 11 Fluent surfaces + SwiftUI-like softness
 //! (rounded corners, gentle fills, calm secondary text).
 
 use gpui_kit::*;
@@ -37,6 +37,9 @@ pub struct Palette {
     /// The controls of this window are drawn the liquid way (the window shows glass, or it is a popup opened from one): see `liquid`.
     /// Set by `for_window`; `light()` and `dark()` are the classic look.
     pub liquid: bool,
+    /// The Windows 7 Aero glass look: translucent blue-tinted surfaces over the blurred desktop,
+    /// a glossy glass header and Windows 7 caption buttons (macOS; see `settings::aero7_active`).
+    pub aero7: bool,
 }
 
 fn hex(c: u32) -> Hsla {
@@ -49,7 +52,66 @@ fn hexa(c: u32, a: f32) -> Hsla {
     h
 }
 
-/// The accent palette the app wears: the colour the user chose for Brysk (Settings > Appearance), else the user's Windows
+/// An HSLA colour from a hue in degrees (0..360). GPUI's own `hsla` takes the hue in turns
+/// (0..1) and clamps anything above it, so a `hsla(210., ...)` is red; every Aero colour is
+/// written in degrees and comes through here.
+pub fn hsla_deg(h: f32, s: f32, l: f32, a: f32) -> Hsla {
+    hsla(h / 360., s, l, a)
+}
+
+/// The alpha of the Aero window veil and the sidebar glass for the glass strength setting
+/// (0..=100): 0 is solid (nothing of the desktop shows through), 30 (the default) is the shipped
+/// look, 100 is the clearest glass. Both only grow with the value.
+pub fn aero_glass_veils(dark: bool, strength: u8) -> (f32, f32) {
+    let v = f32::from(strength.min(100));
+    let (w0, w30, w100, s0, s30, s100) = if dark {
+        (0.98, 0.72, 0.26, 0.90, 0.42, 0.10)
+    } else {
+        (0.97, 0.78, 0.32, 0.92, 0.48, 0.12)
+    };
+    let lerp = |a: f32, b: f32, t: f32| a * (1.0 - t) + b * t;
+    if v <= 30.0 {
+        let t = v / 30.0;
+        (lerp(w0, w30, t), lerp(s0, s30, t))
+    } else {
+        let t = (v - 30.0) / 70.0;
+        (lerp(w30, w100, t), lerp(s30, s100, t))
+    }
+}
+
+/// A volume's used room as the 3D pill the user asked for: a white track (soft shadow under it,
+/// a thin dark rim) with a plain fill inset by two pixels - one colour, no gradient (the user:
+/// "is it a gradient? remove it and go back to that black"), red when nearly full.
+pub fn volume_bar(p: &Palette, frac: f32) -> Div {
+    let frac = frac.clamp(0., 1.);
+    let fill: Hsla = if frac > 0.9 { p.danger } else { hsla_deg(0., 0., 0.04, 1.) };
+    div()
+        .h(px(10.))
+        .w_full()
+        .rounded_full()
+        .bg(linear_gradient(180., linear_color_stop(hsla_deg(0., 0., 1., 1.), 0.0), linear_color_stop(hsla_deg(0., 0., 0.93, 1.), 1.0)))
+        .border_1()
+        .border_color(hsla_deg(0., 0., 0., 0.55))
+        .p(px(2.))
+        .shadow(vec![BoxShadow::new(px(0.), px(2.), hsla_deg(0., 0., 0., 0.35)).blur_radius(px(3.))])
+        .child(div().h_full().min_w(px(6.)).w(relative(frac)).rounded_full().bg(fill))
+}
+
+/// The command bar's Aero gradient: the edge colour at the top AND the bottom, the middle colour
+/// in the centre (the user: "one color in the middle, the second from the middle up and from the
+/// middle down"). A GPUI background has two stops, so it is two halves over the middle colour.
+pub fn aero_bar_gradient(edge: u32, middle: u32) -> Div {
+    let edge: Hsla = rgb(edge).into();
+    let middle: Hsla = rgb(middle).into();
+    let grad = |a: Hsla, b: Hsla| linear_gradient(180., linear_color_stop(a, 0.0), linear_color_stop(b, 1.0));
+    div()
+        .relative()
+        .bg(middle)
+        .child(div().absolute().top_0().left_0().right_0().h(relative(0.5)).bg(grad(edge, middle)))
+        .child(div().absolute().bottom_0().left_0().right_0().h(relative(0.5)).bg(grad(middle, edge)))
+}
+
+/// The accent palette the app wears: the colour the user chose for Çanta (Settings > Appearance), else the user's Windows
 /// accent palette, which is read once.
 fn system_accent() -> Option<rf_win::accent::AccentPalette> {
     static WINDOWS: std::sync::OnceLock<Option<rf_win::accent::AccentPalette>> = std::sync::OnceLock::new();
@@ -89,6 +151,88 @@ impl Palette {
             tab_active: hexa(0xFFFFFF, 0.70),
             danger: hex(0xC42B1C),
             liquid: false,
+            aero7: false,
+        }
+    }
+
+    /// Windows 7 Aero, light: the translucent blue glass of the Aero frame over the blurred
+    /// desktop, with Explorer's white content area showing a hint of the glass through it.
+    /// `tint` is the user's Aero colour (Settings > Appearance); `None` is the Aero blue.
+    pub fn aero_light(tint: Option<u32>) -> Self {
+        let accent = system_accent().map(|a| a.dark1()).unwrap_or(0x1F6FC5);
+        // a pale wash of the chosen hue for the light glass (the chosen colour itself would be too dark to read behind dark text)
+        let (window_bg, sidebar_bg) = match tint {
+            Some(c) => {
+                let base: Hsla = rgb(c & 0xFF_FFFF).into();
+                (hsla(base.h, base.s * 0.62, 0.83, 0.78), hsla(base.h, base.s * 0.55, 0.89, 0.48))
+            }
+            None => (hexa(0xAFD3F3, 0.78), hexa(0xD6E8F8, 0.48)),
+        };
+        Self {
+            dark: false,
+            window_bg,
+            titlebar_bg: hexa(0xFFFFFF, 0.0),
+            sidebar_bg,
+            content_bg: hexa(0xF7FAFD, 0.86),
+            card_bg: hex(0xF0F5FA),
+            bar_bg: hexa(0xE8F0F9, 0.72),
+            tile_bg: hexa(0xFFFFFF, 0.65),
+            tile_hover: hexa(0xEAF3FC, 0.85),
+            border: hexa(0x3E6288, 0.42),
+            divider: hexa(0x3B5A7A, 0.20),
+            text: hex(0x17212B),
+            text_secondary: hexa(0x17212B, 0.68),
+            text_tertiary: hexa(0x17212B, 0.46),
+            accent: hex(accent),
+            accent_text: hex(0xFFFFFF),
+            hover: hexa(0x2F7FD8, 0.14),
+            pressed: hexa(0x2F7FD8, 0.24),
+            selection: hexa(0x3399FF, 0.26),
+            selection_border: hexa(0x3399FF, 0.85),
+            tab_active: hexa(0xFFFFFF, 0.62),
+            danger: hex(0xC0392B),
+            liquid: false,
+            aero7: true,
+        }
+    }
+
+    /// Windows 7 Aero, dark: the same glass with a dark tint (Win7's dark glass themes).
+    /// `tint` is the user's Aero colour; `None` is the dark Aero navy.
+    pub fn aero_dark(tint: Option<u32>) -> Self {
+        let accent = system_accent().map(|a| a.light2()).unwrap_or(0x66B8FF);
+        // the chosen colour itself for the window veil, a slightly lighter glass for the sidebar
+        let (window_bg, sidebar_bg) = match tint {
+            Some(c) => {
+                let base: Hsla = rgb(c & 0xFF_FFFF).into();
+                (hsla(base.h, base.s, base.l, 0.72), hsla(base.h, base.s, (base.l + 0.075).min(1.0), 0.42))
+            }
+            None => (hexa(0x22364B, 0.72), hexa(0x2C4763, 0.42)),
+        };
+        Self {
+            dark: true,
+            window_bg,
+            titlebar_bg: hexa(0x000000, 0.0),
+            sidebar_bg,
+            content_bg: hexa(0x161E27, 0.85),
+            card_bg: hex(0x232D38),
+            bar_bg: hexa(0x1E2A38, 0.75),
+            tile_bg: hexa(0xFFFFFF, 0.06),
+            tile_hover: hexa(0xFFFFFF, 0.10),
+            border: hexa(0x9FC6EA, 0.28),
+            divider: hexa(0xFFFFFF, 0.11),
+            text: hex(0xF2F6FA),
+            text_secondary: hexa(0xFFFFFF, 0.72),
+            text_tertiary: hexa(0xFFFFFF, 0.48),
+            accent: hex(accent),
+            accent_text: hex(0x0A1420),
+            hover: hexa(0xFFFFFF, 0.09),
+            pressed: hexa(0xFFFFFF, 0.14),
+            selection: hexa(0x3399FF, 0.30),
+            selection_border: hexa(0x66B8FF, 0.85),
+            tab_active: hexa(0xFFFFFF, 0.14),
+            danger: hex(0xFF7A6E),
+            liquid: false,
+            aero7: true,
         }
     }
 
@@ -148,10 +292,44 @@ impl Palette {
             tab_active: hexa(0xFFFFFF, 0.06),
             danger: hex(0xFF99A4),
             liquid: false,
+            aero7: false,
         }
     }
 
     pub fn for_window(window: &Window) -> Self {
+        let mut p = Self::base(window);
+        // the user's text colour, if they chose one: the theme's own stays otherwise
+        if let Some(c) = crate::settings::text_color() {
+            p.text = hex(c);
+            p.text_secondary = hexa(c, if p.dark { 0.72 } else { 0.62 });
+            p.text_tertiary = hexa(c, if p.dark { 0.48 } else { 0.45 });
+        }
+        p
+    }
+
+    fn base(window: &Window) -> Self {
+        let dark = match crate::settings::theme_override() {
+            crate::settings::ThemePref::Light => false,
+            crate::settings::ThemePref::Dark | crate::settings::ThemePref::Black => true,
+            crate::settings::ThemePref::System => matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark),
+        };
+        // Windows 7 Aero (macOS): its own translucent palette over the blurred desktop. The pure
+        // black theme stays opaque black whatever the Aero switch says.
+        if cfg!(target_os = "macos") && crate::settings::aero7_active() && crate::settings::theme_override() != crate::settings::ThemePref::Black {
+            let mut p = if dark { Self::aero_dark(crate::settings::aero_color()) } else { Self::aero_light(crate::settings::aero_color()) };
+            // the glass strength setting moves the window veil and the sidebar's own glass
+            let (w, s) = aero_glass_veils(dark, crate::settings::aero_glass());
+            p.window_bg.a = w;
+            p.sidebar_bg.a = s;
+            // the opacity setting multiplies every glass surface (100: as the strength gives them)
+            let f = f32::from(crate::settings::aero_opacity()) / 100.;
+            if f < 1.0 {
+                for a in [&mut p.window_bg.a, &mut p.sidebar_bg.a, &mut p.content_bg.a, &mut p.bar_bg.a] {
+                    *a = (*a * f).clamp(0., 1.);
+                }
+            }
+            return p;
+        }
         let mut p = match crate::settings::theme_override() {
             crate::settings::ThemePref::Light => Self::light(),
             crate::settings::ThemePref::Dark => Self::dark(),
@@ -188,8 +366,17 @@ impl Palette {
     /// one the "Solid" material has. For the Open / Save window (the user, with a picture of it over a busy desktop: "aç
     /// penceresinde ... arkaplanı da mat"): it opens over another program's window, and a see-through material showed that program
     /// and the desktop through the file list.
+    /// The height of the title bar in this window: the Windows 7 Aero header is a little taller so
+    /// the glass and the tabs have room to breathe; every other window keeps `TITLEBAR_H`.
+    pub fn titlebar_h(&self) -> Pixels {
+        if self.aero7 { AERO_TITLEBAR_H } else { TITLEBAR_H }
+    }
+
     pub fn matte(mut self) -> Self {
         self.window_bg = if self.dark { hex(0x202020) } else { hex(0xF3F3F3) };
+        // A plain system-chromed window (the Open / Save picker): no Aero sheen, rim or caption
+        // buttons, since the native traffic lights are shown there.
+        self.aero7 = false;
         self
     }
 }
@@ -212,9 +399,26 @@ pub fn popup_material(liquid: bool) -> WindowBackgroundAppearance {
 }
 
 /// What a popup paints behind its content on a Windows that gives it no Acrylic: the plain colour Windows 11 itself uses for a
-/// flyout without transparency. `None` where the Acrylic is the surface and the popup paints nothing.
+/// flyout without transparency. `None` where the Acrylic is the surface and the popup paints nothing. Under the Aero look a menu
+/// is a pane of the glass's blue (there is no Acrylic to be the surface).
 pub fn popup_fill(p: &Palette) -> Option<Hsla> {
+    if p.aero7 {
+        return Some(menu_fill(p));
+    }
     (!crate::settings::materials_available()).then(|| if p.dark { hex(0x2C2C2C) } else { hex(0xF9F9F9) })
+}
+
+/// The surface of a menu (a context menu, a bar dropdown, its submenus): Windows 7's glassy panel
+/// under the Aero look, the Fluent popup colour otherwise.
+pub fn menu_fill(p: &Palette) -> Hsla {
+    if !p.aero7 {
+        return p.card_bg;
+    }
+    if p.dark {
+        hsla_deg(210., 0.32, 0.19, 0.97)
+    } else {
+        hsla_deg(208., 0.38, 0.95, 0.97)
+    }
 }
 
 /// The alpha of `window_bg` and `content_bg` over a window that shows glass, for the surface value (0..=100) of the HyperGlass
@@ -287,6 +491,10 @@ pub const RADIUS: Pixels = px(8.);
 pub const RADIUS_SM: Pixels = px(6.);
 pub const ROW_H: Pixels = px(30.);
 pub const TITLEBAR_H: Pixels = px(40.);
+/// Windows 7 Aero glass header height (title bar with the tabs; the navigation row sits under it).
+/// Taller than the tabs, which sit at its bottom (like a Stack with the tabs positioned from the
+/// bottom): the glass shows above them.
+pub const AERO_TITLEBAR_H: Pixels = px(78.);
 
 #[cfg(test)]
 mod tests {
@@ -342,6 +550,51 @@ mod tests {
         assert!((w - 0.09).abs() < 1e-6 && (c - 0.11).abs() < 1e-6, "{w} {c}");
         let (w, c) = glass_washes(false, 75);
         assert!((w - 0.25).abs() < 1e-6 && (c - 0.425).abs() < 1e-6, "{w} {c}");
+    }
+
+    #[test]
+    fn the_aero_glass_strength_is_solid_at_zero_and_clearest_at_a_hundred() {
+        for dark in [true, false] {
+            let (w0, s0) = super::aero_glass_veils(dark, 0);
+            let (w30, s30) = super::aero_glass_veils(dark, crate::settings::AERO_GLASS_DEFAULT);
+            let (w100, s100) = super::aero_glass_veils(dark, 100);
+            assert!(w0 > w30 && w30 > w100 && s0 > s30 && s30 > s100, "dark={dark}: {w0} {w30} {w100} / {s0} {s30} {s100}");
+            assert!(w0 > 0.95 && s0 > 0.85, "0 is solid");
+            assert_eq!(super::aero_glass_veils(dark, 255), (w100, s100));
+            let mut last = (2.0f32, 2.0f32);
+            for v in 0..=100u8 {
+                let (w, s) = super::aero_glass_veils(dark, v);
+                assert!(w <= last.0 && s <= last.1 && (0.0..=1.0).contains(&w) && (0.0..=1.0).contains(&s));
+                last = (w, s);
+            }
+        }
+    }
+
+    #[test]
+    fn the_aero_colour_tints_the_glass_and_keeps_the_shipped_blue_without_one() {
+        // no choice: the shipped Aero blue exactly
+        let dark = super::Palette::aero_dark(None);
+        assert_eq!(dark.window_bg, super::hexa(0x22364B, 0.72));
+        assert_eq!(dark.sidebar_bg, super::hexa(0x2C4763, 0.42));
+        let light = super::Palette::aero_light(None);
+        assert_eq!(light.window_bg, super::hexa(0xAFD3F3, 0.78));
+        assert_eq!(light.sidebar_bg, super::hexa(0xD6E8F8, 0.48));
+
+        // a chosen colour is the dark window glass itself and a lighter sidebar; in the light theme it is a pale wash
+        let red = Some(0xC0392B);
+        let d = super::Palette::aero_dark(red);
+        let want: super::Hsla = gpui_kit::rgb(0xC0392B).into();
+        assert!((d.window_bg.h - want.h).abs() < 1e-4 && (d.window_bg.s - want.s).abs() < 1e-4 && (d.window_bg.l - want.l).abs() < 1e-4);
+        assert!((d.window_bg.a - 0.72).abs() < 1e-6 && (d.sidebar_bg.a - 0.42).abs() < 1e-6);
+        assert!((d.sidebar_bg.l - (want.l + 0.075).min(1.0)).abs() < 1e-4);
+        assert!((d.sidebar_bg.h - want.h).abs() < 1e-4);
+        let l = super::Palette::aero_light(red);
+        assert!(l.window_bg.l > 0.8 && l.sidebar_bg.l > l.window_bg.l, "{} {}", l.window_bg.l, l.sidebar_bg.l);
+        assert!((l.window_bg.h - want.h).abs() < 1e-4 && (l.sidebar_bg.h - want.h).abs() < 1e-4);
+        assert!((l.window_bg.a - 0.78).abs() < 1e-6 && (l.sidebar_bg.a - 0.48).abs() < 1e-6);
+        // and a different choice gives different glass
+        assert!(super::Palette::aero_dark(Some(0x243F33)).window_bg != d.window_bg);
+        assert!(super::Palette::aero_light(Some(0x243F33)).window_bg != l.window_bg);
     }
 }
 

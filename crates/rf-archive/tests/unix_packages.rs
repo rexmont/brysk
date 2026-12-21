@@ -6,7 +6,7 @@ use rf_archive::{compress_with, extract_with, CompressOptions, Format, Options};
 struct Scratch(PathBuf);
 impl Scratch {
     fn new(name: &str) -> Self {
-        let p = std::env::temp_dir().join(format!("brysk-archive-{}-{name}", std::process::id()));
+        let p = std::env::temp_dir().join(format!("chanta-archive-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(&p).unwrap();
         Self(p)

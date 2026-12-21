@@ -549,7 +549,7 @@ impl LookWindow {
             .p_1()
             // a press on the menu is not also a press on the content under it (a video would pause)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .bg(p.card_bg)
+            .bg(crate::theme::menu_fill(&p))
             .border_1()
             .border_color(p.border)
             .rounded(theme::RADIUS_SM)
@@ -691,6 +691,7 @@ impl Render for LookWindow {
                 }
             })
             .when_some(more, |d, m| d.child(m))
+            .children(crate::fluent_menu::current(window, cx))
     }
 }
 

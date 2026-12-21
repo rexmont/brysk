@@ -1,6 +1,6 @@
-# Porting Brysk to macOS — plan
+# Porting Çanta to macOS — plan
 
-Status: draft for review (M0). Goal: run the *same* Brysk interface — the Windows Explorer
+Status: draft for review (M0). Goal: run the *same* Çanta interface — the Windows Explorer
 look: tabs, breadcrumbs, details/grid/columns, Mica-ish chrome, DirectLook, archives — on macOS,
 with macOS/Unix behavior underneath (POSIX paths, APFS volumes, Trash, Quick Look, FSEvents,
 LaunchServices, native dialogs and menus).
@@ -101,7 +101,7 @@ bundle + Sparkle-style updater later), `bench` (Win32 timing harness).
 
 **M0 — scaffold (1–2 days).** `crates/rf-mac` with `[lib] name = "rf_win"`; workspace + macOS
 conditional dep; `gpui-windows-shim`; drop the Windows `[patch]` on macOS; `cargo check -p
-Brysk` on macOS gets past dependency resolution. CI job on `macos-14` (`cargo check`).
+Çanta` on macOS gets past dependency resolution. CI job on `macos-14` (`cargo check`).
 
 **M1 — read-only Explorer (1–2 wks).** Main window, tabs, sidebar, breadcrumbs, details/grid/
 columns, folder tree, sorting, settings load/save, home/volumes, icons + thumbnails, file
@@ -109,7 +109,7 @@ properties. Acceptance: browse `$HOME`, `/Applications`, an SMB share and a 100k
 without blocking the UI; screenshot matches the Windows chrome.
 
 **M2 — file ops (2–3 wks).** Copy/move/rename/delete-to-Trash, conflict dialog, undo/redo,
-bulk rename, drag & drop between Brysk and Finder, progress/status center, folder sizes.
+bulk rename, drag & drop between Çanta and Finder, progress/status center, folder sizes.
 Acceptance: the copybench scenarios pass on APFS and exFAT; undo restores.
 
 **M3 — preview & DirectLook (2 wks).** `directlook` as a second binary in a `.app` bundle;
@@ -156,8 +156,8 @@ reviewers rejected that). 14–18 only if quick search/indexing and full video a
 
 Architecture (review 1):
 
-* facade, not alias (above); `cargo check -p rf-app --bin brysk` is the M0 gate, not
-  `-p rf-app --bin brysk`.
+* facade, not alias (above); `cargo check -p rf-app --bin chanta` is the M0 gate, not
+  `-p rf-app --bin chanta`.
 * `rf-app` is not untouched: ~100 direct `windows::`/`std::os::windows` uses remain and are
   being replaced one by one (cursor/modifiers via `rf_win::input`, `CommandExt` and
   `MetadataExt` behind `cfg`, a real `flock` settings lock).
@@ -214,7 +214,7 @@ Done:
   (dock geometry, status bar, taskbar progress, shell namespaces, property system, preview
   host, PDF, DirectLook hooks).
 * Plan reviewed by two expert agents; corrections above.
-* **`rf-app` compiles, links and launches**: `cargo build -p rf-app --bin brysk` on
+* **`rf-app` compiles, links and launches**: `cargo build -p rf-app --bin chanta` on
   macOS 26 arm64; the process creates its 1280×800 window in ~290 ms (start-up trace:
   "first render at 259 ms", "window opened at 287 ms"), opens a folder given on the command
   line, writes `settings.toml`, and stays running.
@@ -226,11 +226,11 @@ Done:
 * `scripts/package-macos.sh` builds a universal (arm64 + x86_64) release, signs the nested
   DirectLook helper and the app with the Developer ID identity (hardened runtime + timestamp),
   creates a DMG, notarises it with the `notarytool` keychain profile and staples it —
-  `dist/Brysk-<version>.dmg`. `scripts/build-macos.sh` builds `target/Brysk Debug.app` (debug by
+  `dist/Çanta-<version>.dmg`. `scripts/build-macos.sh` builds `target/Çanta Debug.app` (debug by
   default, `PROFILE=release` for a release; Info.plist with the TCC usage
   texts, ad-hoc signature) with DirectLook as a **nested agent app** under
   `Contents/Helpers/DirectLook.app`: as a bare binary in `Contents/MacOS`, LaunchServices
-  registered the helper as `com.rexmont.brysk`, and `open Brysk.app` then activated the
+  registered the helper as `com.pishguy.chanta`, and `open Çanta.app` then activated the
   invisible helper instead of starting the file manager.
 * Launch timing (macOS 26 arm64, debug build): 250–400 ms direct binary to a visible window,
   ~460 ms through `open` (5 runs: 459/460/472/464/464 ms), including a launch while the
@@ -242,7 +242,7 @@ Done:
 Next (visible gaps, in order):
 
 * Screenshot-verified theme pass (the shell has no Screen Recording permission, so the UI has
-  only been verified through the window server: owner `Brysk`, 1280×800, layer 0).
+  only been verified through the window server: owner `Çanta`, 1280×800, layer 0).
 * Quick Look thumbnails are in (PDF pages, video frames, Office/HEIC through
   `QLThumbnailGenerator`); the list shows them wherever thumbnails are on.
 * The PDF viewer renders through PDFKit; DirectLook video plays through the FilmCraft
@@ -255,10 +255,10 @@ Next (visible gaps, in order):
   back under their original name and folder), Open With chooser, a persistent name index
   (cache loads in ~1.7 s for 480k names), and a real menu bar are in.
 * Finder tags are read and written (the `_kMDItemUserTags` attribute): toggling a tag in
-  Brysk writes it to Finder, and Finder tags on selected items are imported when a tag
+  Çanta writes it to Finder, and Finder tags on selected items are imported when a tag
   menu opens. First launch explains the macOS folder/TCC prompts; About and a generated
   `.icns` (from the project's SVG) are in the bundle. Universal build (`UNIVERSAL=1`) and `scripts/package-macos.sh` are in use: 0.8.8 is
-  notarised and stapled (`dist/Brysk-0.8.8.dmg`, 60 MB, x86_64 + arm64, Developer ID
+  notarised and stapled (`dist/Çanta-0.8.8.dmg`, 60 MB, x86_64 + arm64, Developer ID
   `Uygar Yasar (3Y65F83UKM)`, `source=Notarized Developer ID`).
 * Unix path cleaner fixed (`/Users/...` is no longer turned into `\Users\...`; old sessions
   written that way are read correctly) — the cause of "folder not found" on every tab.
@@ -267,7 +267,7 @@ Next (visible gaps, in order):
   (Layout, Sort, Group, New, Git). Copy/move clashes keep both with Finder names
   (`name copy`, `name copy 2`), same-folder paste completes without a question, a move into the
   folder an item is already in is a no-op, a folder cannot be copied or moved into itself, and
-  Cut + Paste inside Brysk moves the files (the pasteboard itself has no cut flag). Launches
+  Cut + Paste inside Çanta moves the files (the pasteboard itself has no cut flag). Launches
   from Finder get Homebrew and the usual macOS tool folders on `PATH`, so `git` works.
 * The corner (tab actions) menu's New Window now opens focused above the window it came from;
   the compact overlay and always-on-top use the native `NSWindow` (frame, min size, level)
@@ -288,7 +288,7 @@ Next (visible gaps, in order):
   and histories/session snapshots/closes now release their state. The remaining startup cost
   is the once-per-launch index walk (6.6 s of one core here; idle CPU is ~0).
 * Known limits for 1.0: Get Info is read-only (no permission/tag editing yet); the Trash lists
-  items Brysk deleted — Finder/other-app items need Full Disk Access and are not enumerated
+  items Çanta deleted — Finder/other-app items need Full Disk Access and are not enumerated
   (the empty state says this and links to the setting); same-folder copy and name clashes keep
   both instead of prompting; long-operation notifications are off (Status Center cards remain);
   HyperSearch opens on the main display; browser bookmarks cover stable Chrome/Edge.

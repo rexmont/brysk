@@ -214,11 +214,13 @@ impl FolderView {
                     cx.emit(FolderEvent::OpenInNewWindow(Location::Path(b.clone())))
                 })));
             }
+            // offered with one pane too: it opens the second pane on that folder
+            let c = target_dir.clone();
+            v.push(Item::action(t!("Diğer panelde aç"), icon(L::Columns2), act(me, move |_, _, cx| {
+                cx.emit(FolderEvent::OpenInOtherPane(Location::Path(c.clone())))
+            })));
             if self.dual {
-                let c = target_dir.clone();
-                v.push(Item::action(t!("Diğer panelde aç"), icon(L::Columns2), act(me, move |_, _, cx| {
-                    cx.emit(FolderEvent::OpenInOtherPane(Location::Path(c.clone())))
-                })));
+                v.push(Item::action(t!("Bölmeyi kapat"), icon(L::X), act(me, |_, _, cx| cx.emit(FolderEvent::ClosePane))));
             }
         }
         if has_files {
@@ -470,6 +472,9 @@ impl FolderView {
         // remembered layout of their own (Files' "Set as default" in the layout menu).
         if matches!(self.location(), rf_core::Location::Path(_)) {
             v.push(Item::action(t!("Tüm klasörler için varsayılan yap"), icon(L::CopyCheck), act(me, |v, _, cx| v.make_layout_default(cx))));
+        }
+        if self.dual {
+            v.push(Item::action(t!("Bölmeyi kapat"), icon(L::X), act(me, |_, _, cx| cx.emit(FolderEvent::ClosePane))));
         }
         v.push(Item::action(t!("Yenile"), icon(L::RotateCw), act(me, |v, _, cx| v.refresh(cx))).hint("Ctrl+R"));
         v.push(Item::Separator);
@@ -828,24 +833,31 @@ fn create_archive_dialog(items: Vec<PathBuf>, window: &mut Window, cx: &mut App)
         formats.push(("RAR", None));
     }
     let choices = vec![
-        Choice { label: t!("Biçim").into(), options: formats.iter().map(|(n, _)| SharedString::from(*n)).collect(), selected: format.clone() },
+        Choice { label: t!("Biçim").into(), options: formats.iter().map(|(n, _)| SharedString::from(*n)).collect(), selected: format.clone(), visible: None },
         Choice {
             label: t!("Sıkıştırma düzeyi").into(),
             options: vec![t!("Yok").into(), t!("Hızlı").into(), t!("Normal").into(), t!("En yüksek").into()],
             selected: level.clone(),
+            visible: None,
         },
         // ZIP: AES-256; 7z: AES-256 with encrypted names
-        Choice { label: t!("Parola").into(), options: vec![t!("Yok").into(), t!("Parola koy…").into()], selected: protect.clone() },
+        Choice { label: t!("Parola").into(), options: vec![t!("Yok").into(), t!("Parola koy…").into()], selected: protect.clone(), visible: None },
         // (parts as 7-Zip names them: name.zip.001, .002, ...)
         Choice {
             label: t!("Parçalara böl").into(),
             options: std::iter::once(SharedString::from(t!("Yok"))).chain(SPLIT_SIZES.iter().map(|(n, _)| SharedString::from(*n))).collect(),
             selected: split.clone(),
+            visible: None,
         },
+        // the dictionary is a 7z setting: the row appears only while 7z is the chosen format (index 1)
         Choice {
             label: t!("Sözlük boyutu (7z)").into(),
             options: std::iter::once(SharedString::from(t!("Otomatik"))).chain(DICT_SIZES.iter().map(|(n, _)| SharedString::from(*n))).collect(),
             selected: dict.clone(),
+            visible: Some(Rc::new({
+                let format = format.clone();
+                move || format.get() == 1
+            })),
         },
     ];
     let create = Button::new(t!("Oluştur"), Kind::Primary, move |name, window, cx| {
@@ -907,7 +919,7 @@ fn create_archive_dialog(items: Vec<PathBuf>, window: &mut Window, cx: &mut App)
 }
 
 /// "Split into parts" sizes: e-mail attachments, a CD, FAT32's file limit (4 GB less 1 MB).
-const SPLIT_SIZES: &[(&str, u64)] = &[("25 MB", 25 << 20), ("100 MB", 100 << 20), ("700 MB", 700 << 20), ("1 GB", 1 << 30), ("4 GB", (4 << 30) - (1 << 20))];
+const SPLIT_SIZES: &[(&str, u64)] = &[("25 MB", 25 << 20), ("100 MB", 100 << 20), ("700 MB", 700 << 20), ("1 GB", 1 << 30), ("2 GB", 2 << 30), ("4 GB", (4 << 30) - (1 << 20))];
 const DICT_SIZES: &[(&str, u64)] = &[("1 MB", 1 << 20), ("16 MB", 16 << 20), ("64 MB", 64 << 20), ("256 MB", 256 << 20)];
 
 type Finish = Rc<dyn Fn(&mut App, String)>;

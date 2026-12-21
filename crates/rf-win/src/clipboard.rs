@@ -55,6 +55,15 @@ pub fn clear(owner: HWND) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The files cut by Çanta (on Windows the clipboard only carries a move effect, not a list
+/// to dim in the views; the answer stays empty).
+pub fn cut_files() -> Vec<PathBuf> {
+    Vec::new()
+}
+
+/// Forgets the cut mark after pasting.
+pub fn clear_cut() {}
+
 /// Changes every time the clipboard's content changes.
 pub fn sequence() -> u32 {
     unsafe { GetClipboardSequenceNumber() }

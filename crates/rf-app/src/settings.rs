@@ -12,7 +12,9 @@ use crate::i18n::Lang;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemePref {
+    /// Aero glass theme (default).
     #[default]
+    Aero,
     System,
     Light,
     Dark,
@@ -795,7 +797,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            theme: ThemePref::System,
+            theme: ThemePref::Aero,
             language: Lang::System,
             default_view: DefaultView::Adaptive,
             show_hidden: false,
@@ -1069,6 +1071,10 @@ pub fn aero7_active() -> bool {
     if !cfg!(target_os = "macos") {
         return false;
     }
+    // Aero theme selection forces the Aero glass look on.
+    if theme_override() == ThemePref::Aero {
+        return true;
+    }
     match AERO7.load(Ordering::Relaxed) {
         1 => true,
         2 => false,
@@ -1127,6 +1133,7 @@ pub fn theme_override() -> ThemePref {
         1 => ThemePref::Light,
         2 => ThemePref::Dark,
         3 => ThemePref::Black,
+        4 => ThemePref::Aero,
         _ => ThemePref::System,
     }
 }
@@ -1395,6 +1402,7 @@ impl Settings {
                 ThemePref::Light => 1,
                 ThemePref::Dark => 2,
                 ThemePref::Black => 3,
+                ThemePref::Aero => 4,
             },
             Ordering::Relaxed,
         );
@@ -1520,7 +1528,7 @@ pub fn apply_component_theme(cx: &mut App) {
     match cx.global::<Settings>().theme {
         ThemePref::Light => Theme::change(ThemeMode::Light, None, cx),
         ThemePref::Dark | ThemePref::Black => Theme::change(ThemeMode::Dark, None, cx),
-        ThemePref::System => Theme::sync_system_appearance(None, cx),
+        ThemePref::System | ThemePref::Aero => Theme::sync_system_appearance(None, cx),
     }
     // The component root paints the theme background under every window; keep it clear so
     // the Mica backdrop shows through (our own surfaces bring their own fills).

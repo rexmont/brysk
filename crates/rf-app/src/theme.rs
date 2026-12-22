@@ -311,7 +311,7 @@ impl Palette {
         let dark = match crate::settings::theme_override() {
             crate::settings::ThemePref::Light => false,
             crate::settings::ThemePref::Dark | crate::settings::ThemePref::Black => true,
-            crate::settings::ThemePref::System => matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark),
+            crate::settings::ThemePref::System | crate::settings::ThemePref::Aero => matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark),
         };
         // Windows 7 Aero (macOS): its own translucent palette over the blurred desktop. The pure
         // black theme stays opaque black whatever the Aero switch says.
@@ -334,7 +334,7 @@ impl Palette {
             crate::settings::ThemePref::Light => Self::light(),
             crate::settings::ThemePref::Dark => Self::dark(),
             crate::settings::ThemePref::Black => Self::black(),
-            crate::settings::ThemePref::System => match window.appearance() {
+            crate::settings::ThemePref::System | crate::settings::ThemePref::Aero => match window.appearance() {
                 WindowAppearance::Dark | WindowAppearance::VibrantDark => Self::dark(),
                 _ => Self::light(),
             },

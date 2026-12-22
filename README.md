@@ -19,7 +19,7 @@
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/app-1.png" alt="Çanta screenshot" width="100%" />
+  <img src="docs/screenshots/app-1.png" alt="Çanta file manager screenshot" width="100%" />
 </p>
 
 ## What Çanta focuses on
@@ -40,6 +40,10 @@
 - Keyboard-friendly navigation (including Enter to open, Cmd+Left/Right history navigation).
 - Drag/drop and context menu actions.
 
+<p align="center">
+  <img src="docs/screenshots/app-1.png" alt="Çanta file management" width="100%" />
+</p>
+
 ### Archive support
 - Open supported archives directly in Çanta and browse their contents.
 - Extract archives with safety limits (entry count, total size, file size, nesting/path checks).
@@ -49,6 +53,10 @@
 - Search and filtering tools.
 - Preview/inspection workflows.
 - Dark and light UI appearance.
+
+<p align="center">
+  <img src="docs/screenshots/app-1.png" alt="Çanta UI" width="100%" />
+</p>
 
 ### Updates (macOS)
 - Sparkle-based update flow for macOS releases.

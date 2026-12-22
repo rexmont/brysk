@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/rf-core", "crates/rf-win", "crates/rf-mac", "crates/rf-app", "crates/rf-archive", "crates/rf-dialog", "crates/rf-shellguard", "crates/rf-player", "crates/rustdecoder", "crates/gpui-windows-shim", "tools/gpustress"]
+members = ["crates/rf-core", "crates/rf-win", "crates/rf-mac", "crates/rf-app", "crates/rf-archive", "crates/rf-dialog", "crates/rf-shellguard", "crates/rf-player", "crates/rustdecoder", "crates/gpui-windows-shim", "tools/gpustress", "crates/rf-bench"]
 
 # macOS fork: plain `cargo build` / `cargo test` must not try to compile the Windows-only
 # crates (rf-win is the façade and builds on both; its Windows modules are cfg-gated).

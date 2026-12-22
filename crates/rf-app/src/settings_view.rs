@@ -3698,8 +3698,8 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
             L::Globe,
             "rustyfiles (MIT)",
             Some(crate::i18n::tx(
-                "Çanta, rexmont/brysk projesinin geliştirilmiş bir çatalıdır; o da Özer Güzel'in rustyfiles projesine dayanır. MIT lisansı.",
-                "Çanta is an enhanced fork of rexmont/brysk, which in turn is based on rustyfiles by Özer Güzel. MIT licensed.",
+                "Çanta, rexmont/chanta projesinin geliştirilmiş bir çatalıdır; o da Özer Güzel'in rustyfiles projesine dayanır. MIT lisansı.",
+                "Çanta is an enhanced fork of rexmont/chanta, which in turn is based on rustyfiles by Özer Güzel. MIT licensed.",
             )),
             |_, _| open_url(UPSTREAM_URL),
         ),

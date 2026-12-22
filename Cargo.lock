@@ -6281,6 +6281,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-bench"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "libc",
+ "rf-archive",
+ "rf-core",
+ "rf-win",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zip 9.3.0",
+]
+
+[[package]]
 name = "rf-core"
 version = "0.2.0"
 dependencies = [

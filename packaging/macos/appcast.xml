@@ -13,7 +13,7 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
       <description sparkle:descriptionFormat="plain-text">Çanta 0.2.0 — first release under the Çanta name.
 
-Çanta is an enhanced macOS fork of Brysk (inspired by and built on
+Çanta is an enhanced macOS fork of Chanta (inspired by and built on
 https://github.com/rexmont/brysk), which is itself based on rustyfiles by Özer Güzel.
 
 Highlights:

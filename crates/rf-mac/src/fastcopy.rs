@@ -295,7 +295,7 @@ fn cpath(p: &Path) -> anyhow::Result<std::ffi::CString> {
 
 /// Copies one regular file (or a symlink) with all metadata; progress in chunks for anything
 /// large enough to matter.
-fn copy_one(src: &Path, dst: &Path, size: u64, tracker: &Tracker) -> anyhow::Result<()> {
+fn copy_one(src: &Path, dst: &Path, size: u64, tracker: &Tracker, same_volume: bool) -> anyhow::Result<()> {
     let md = std::fs::symlink_metadata(src)?;
     if md.file_type().is_symlink() {
         let target = std::fs::read_link(src)?;
@@ -306,7 +306,6 @@ fn copy_one(src: &Path, dst: &Path, size: u64, tracker: &Tracker) -> anyhow::Res
 
     // A same-volume copy that needs no progress/limit: clonefile through copyfile (instant, and
     // every attribute comes along).
-    let same_volume = same_device(src, dst);
     if same_volume && tracker.limit.load(Ordering::Relaxed) == 0 {
         let (s, d) = (cpath(src)?, cpath(dst)?);
         if unsafe { copyfile(s.as_ptr(), d.as_ptr(), std::ptr::null_mut(), COPYFILE_ALL | COPYFILE_CLONE) } == 0 {
@@ -368,11 +367,9 @@ fn copy_one(src: &Path, dst: &Path, size: u64, tracker: &Tracker) -> anyhow::Res
     Ok(())
 }
 
-fn same_device(a: &Path, b: &Path) -> bool {
+fn dev_of(p: &Path) -> Option<u64> {
     use std::os::unix::fs::MetadataExt;
-    let da = a.parent().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.dev());
-    let db = b.parent().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.dev());
-    matches!((da, db), (Some(x), Some(y)) if x == y)
+    std::fs::metadata(p).ok().map(|m| m.dev())
 }
 
 fn verify_one(src: &Path, dst: &Path, verify: Verify) -> anyhow::Result<()> {
@@ -569,28 +566,55 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: A
     }
 
     let mut done = 0usize;
+    let mut dev_cache: std::collections::HashMap<PathBuf, Option<u64>> = std::collections::HashMap::new();
+    // Precompute destination device once (common case: all files go under dest_dir).
+    let dest_dev = dev_of(dest_dir);
+    let mut last_progress = std::time::Instant::now();
+    let mut local_results: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(files.len());
     for f in &files {
         if tracker.cancel.load(Ordering::Relaxed) {
+            if !local_results.is_empty() { tracker.results.lock().unwrap().extend(local_results.drain(..)); }
             return Ok(false);
         }
         while tracker.paused.load(Ordering::Relaxed) && !tracker.cancel.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(30));
         }
-        let name = f.src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        if kind == Transfer::Move && same_device(&f.src, &f.dst) {
+        let same_vol = {
+            let src_parent = f.src.parent().unwrap_or(&f.src);
+            let dst_parent = f.dst.parent().unwrap_or(&f.dst);
+            let sd = *dev_cache.entry(src_parent.to_path_buf()).or_insert_with(|| dev_of(src_parent));
+            let dd = if dst_parent == dest_dir { dest_dev } else { *dev_cache.entry(dst_parent.to_path_buf()).or_insert_with(|| dev_of(dst_parent)) };
+            matches!((sd, dd), (Some(x), Some(y)) if x == y)
+        };
+        if kind == Transfer::Move && same_vol {
             // One volume: the rename is the move (and the destination is free by planning).
-            std::fs::rename(&f.src, &f.dst)?;
-            tracker.bytes.add(f.size);
+            match std::fs::rename(&f.src, &f.dst) {
+                Ok(()) => { tracker.bytes.add(f.size); }
+                Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
+                    // Rare mixed-volume case: fall back to copy+delete.
+                    copy_one(&f.src, &f.dst, f.size, &tracker, false)?;
+                    crate::fileops::remove_recursive(&f.src)?;
+                }
+                Err(e) => return Err(e.into()),
+            }
         } else {
-            copy_one(&f.src, &f.dst, f.size, &tracker)?;
+            copy_one(&f.src, &f.dst, f.size, &tracker, same_vol)?;
             // Across volumes (or a copy): the source goes only after the copy checked out.
             if kind == Transfer::Move {
                 crate::fileops::remove_recursive(&f.src)?;
             }
         }
-        tracker.results.lock().unwrap().push((f.src.clone(), f.dst.clone()));
+        local_results.push((f.src.clone(), f.dst.clone()));
         done += 1;
-        (tracker.on_progress)(done as u32, total_files as u32, Some(name));
+        // Throttle progress UI callbacks for small-file batches; always report final item.
+        if done == total_files || last_progress.elapsed() >= std::time::Duration::from_millis(50) || done % 256 == 0 {
+            let name = f.src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            (tracker.on_progress)(done as u32, total_files as u32, Some(name));
+            last_progress = std::time::Instant::now();
+        }
+    }
+    if !local_results.is_empty() {
+        tracker.results.lock().unwrap().extend(local_results);
     }
 
     // Apply directory metadata after writing children (which changes their timestamps).

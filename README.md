@@ -1,7 +1,7 @@
 # Çanta
 
 <p align="center">
-  <img src="docs/readme/chanta-banner.png" alt="Çanta banner" width="100%" />
+  <img src="docs/readme/glossy-neon-glass-ui-panel.webp" alt="Çanta banner" width="100%" />
 </p>
 
 <p align="center">

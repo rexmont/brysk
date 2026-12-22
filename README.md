@@ -38,11 +38,7 @@
 
 <p align="center">
   <img src="docs/screenshots/screen-6.png" alt="Çanta screenshot 6" width="49%" />
-  <img src="docs/screenshots/screen-7.png" alt="Çanta screenshot 7" width="49%" />
-</p>
-
-<p align="center">
-  <img src="docs/screenshots/screen-8.png" alt="Çanta screenshot 8" width="100%" />
+  <img src="docs/screenshots/screen-8.png" alt="Çanta screenshot 8" width="49%" />
 </p>
 
 ## What Çanta focuses on

@@ -19,7 +19,26 @@
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/app-1.png" alt="Çanta file manager screenshot" width="100%" />
+  <img src="docs/screenshots/screen-1.png" alt="Çanta screenshot 1" width="100%" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/screen-2.png" alt="Çanta screenshot 2" width="49%" />
+  <img src="docs/screenshots/screen-3.png" alt="Çanta screenshot 3" width="49%" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/screen-4.png" alt="Çanta screenshot 4" width="49%" />
+  <img src="docs/screenshots/screen-5.png" alt="Çanta screenshot 5" width="49%" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/screen-6.png" alt="Çanta screenshot 6" width="49%" />
+  <img src="docs/screenshots/screen-7.png" alt="Çanta screenshot 7" width="49%" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/screen-8.png" alt="Çanta screenshot 8" width="100%" />
 </p>
 
 ## What Çanta focuses on
@@ -41,7 +60,7 @@
 - Drag/drop and context menu actions.
 
 <p align="center">
-  <img src="docs/screenshots/app-1.png" alt="Çanta file management" width="100%" />
+  <img src="docs/screenshots/screen-2.png" alt="Çanta file management" width="100%" />
 </p>
 
 ### Archive support
@@ -55,7 +74,7 @@
 - Dark and light UI appearance.
 
 <p align="center">
-  <img src="docs/screenshots/app-1.png" alt="Çanta UI" width="100%" />
+  <img src="docs/screenshots/screen-3.png" alt="Çanta UI" width="100%" />
 </p>
 
 ### Updates (macOS)

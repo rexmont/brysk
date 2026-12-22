@@ -16,7 +16,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -209,3 +209,5 @@ incremental = true
 [patch.crates-io]
 # our fork of GPUI's Windows layer (GPU/CPU hot-swap renderer), see its FORK.md
 gpui-pre-windows = { git = "https://github.com/gelenmedya/gpui-pre-windows", rev = "77cdc99a4883d698e29bd5fd227c4fe094fe0414" }
+# our macOS drag promotion patch (Cmd+Tab / press-and-hold file drags), see vendor/gpui-pre/FORK.md
+gpui-pre = { path = "vendor/gpui-pre" }

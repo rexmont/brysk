@@ -2106,7 +2106,23 @@ fn hsla_alpha(c: u32, a: f32) -> Hsla {
 
 /// Installed UI-friendly fonts (curated, only those present). The Windows list is the Fluent set; the macOS one is the system
 /// faces and the same widespread app fonts, so the menu is not a row of Windows-only names that are never installed.
+/// [`compute_font_choices`], kept while no font is added: asking the text system for every
+/// installed family is slow on macOS (it builds a CoreText collection and walks every descriptor),
+/// and the settings page asks on every drawn frame while scrolling.
 fn font_choices(cx: &App) -> Vec<String> {
+    static CACHE: parking_lot::Mutex<Option<(u64, Vec<String>)>> = parking_lot::Mutex::new(None);
+    let generation = crate::settings::fonts_generation();
+    if let Some((cached_gen, list)) = CACHE.lock().as_ref()
+        && *cached_gen == generation
+    {
+        return list.clone();
+    }
+    let list = compute_font_choices(cx);
+    *CACHE.lock() = Some((generation, list.clone()));
+    list
+}
+
+fn compute_font_choices(cx: &App) -> Vec<String> {
     let all: HashSet<String> = cx.text_system().all_font_names().into_iter().collect();
     #[cfg(not(target_os = "macos"))]
     const CURATED: [&str; 14] = [
@@ -2898,8 +2914,9 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     use crate::settings::LookImageTheme;
     #[cfg(windows)]
     use crate::settings::LookBackdrop;
-    // DirectLook da yazabilir: sayfa her açılışta dosyadan okunur
-    let l = LookSettings::load();
+    // DirectLook da yazabilir: sayfa her açılışta dosyadan okunur (cached by the file's stamp, so
+    // a drawn frame or a scroll does not re-read and re-parse it)
+    let l = LookSettings::load_cached();
     let enabled = s.directlook_enabled;
     let mut v = vec![card(
         p,

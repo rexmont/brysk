@@ -57,7 +57,8 @@
 ### File management
 - List, navigate, open, copy, move, rename, and delete files/folders.
 - Keyboard-friendly navigation (including Enter to open, Cmd+Left/Right history navigation).
-- Drag/drop and context menu actions.
+- Drag and drop within the app, to Finder and to other apps — including holding a file, pressing Cmd+Tab and dropping it into the app you switched to.
+- Context menu actions for common file operations.
 - Dedicated transfer dialog for copy/move operations with progress details.
 
 <p align="center">
@@ -76,7 +77,7 @@
 
 ### Built-in tools / UX
 - Search and filtering tools.
-- Preview/inspection workflows.
+- Preview/inspection workflows, including DirectLook for images, video, PDFs, text and archives with a thumbnail strip.
 - Dark and light UI appearance.
 - Manual appearance settings for customizing the app look (theme/colors/UI style).
 
@@ -87,6 +88,12 @@
 ### Updates (macOS)
 - Sparkle-based update flow for macOS releases.
 - Appcast/feed and signed release artifacts for update delivery.
+
+---
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for release notes and highlights from every version.
 
 ---
 

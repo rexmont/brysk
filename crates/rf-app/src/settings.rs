@@ -2,7 +2,7 @@
 //! `%APPDATA%\Chanta\settings.toml` on Windows) as a GPUI global.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
@@ -1453,6 +1453,20 @@ static BASELINE: crate::settings_merge::BaselineCell = parking_lot::Mutex::new(N
 /// registered, and offered by the font list (so it can be picked again after another choice).
 static CUSTOM_FAMILY: parking_lot::Mutex<Option<String>> = parking_lot::Mutex::new(None);
 
+/// Bumped whenever a font is added to the text system: the font list the settings page shows is
+/// cached against it (enumerating every installed family on macOS takes long enough to stall a
+/// scroll when it is done on every drawn frame).
+static FONTS_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// The generation of the installed font list (see [`FONTS_GEN`]).
+pub fn fonts_generation() -> u64 {
+    FONTS_GEN.load(Ordering::Relaxed)
+}
+
+fn fonts_changed() {
+    FONTS_GEN.fetch_add(1, Ordering::Relaxed);
+}
+
 /// The added font's family, `None` when none was added (or it could not be read).
 pub fn custom_font_family() -> Option<String> {
     CUSTOM_FAMILY.lock().clone()
@@ -1500,6 +1514,7 @@ pub fn load_custom_font(cx: &mut App) {
                 }
                 *CUSTOM_FAMILY.lock() = Some(f);
             }
+            fonts_changed();
         }
         Err(e) => log::warn!("custom font {}: {e}", path.display()),
     }
@@ -1520,6 +1535,7 @@ pub fn add_custom_font(cx: &mut App, path: &std::path::Path) {
     // the family the system lists (a file's name table may carry the style in its family name)
     let family = resolved_family(cx, &family);
     *CUSTOM_FAMILY.lock() = Some(family.clone());
+    fonts_changed();
     let saved = app_dir().and_then(|d| {
         let dir = d.join("fonts");
         std::fs::create_dir_all(&dir).ok()?;

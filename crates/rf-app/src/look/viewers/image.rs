@@ -457,9 +457,11 @@ impl ImageView {
         const AROUND: usize = 24;
         let lo = self.gallery_pos.saturating_sub(AROUND);
         let hi = (self.gallery_pos + AROUND + 1).min(self.gallery.len());
+        // (the shown picture is in the strip too: leaving it out drew the empty placeholder
+        // under its white border, which reads as a broken thumbnail of the picture itself)
         let missing: Vec<PathBuf> = self.gallery[lo..hi]
             .iter()
-            .filter(|p| **p != self.path && !self.gallery_thumbs.contains_key(*p) && self.strip_requested.insert((*p).clone()))
+            .filter(|p| !self.gallery_thumbs.contains_key(*p) && self.strip_requested.insert((*p).clone()))
             .cloned()
             .collect();
         if missing.is_empty() {
@@ -773,9 +775,13 @@ impl Render for ImageView {
                 .skip(lo)
                 .take(hi - lo)
                 .map(|(i, p)| {
-                    let content: AnyElement = match self.gallery_thumbs.get(p) {
-                        Some(im) => gpui_kit::img(im.clone()).size(px(52.)).object_fit(ObjectFit::Contain).into_any_element(),
-                        None => div()
+                    // the shown picture's own strip slot draws the picture already decoded for
+                    // the main view while its small copy is on the way (never the placeholder)
+                    let shown = (i == current).then(|| self.frames.get(self.frame).or(self.thumb.as_ref())).flatten();
+                    let content: AnyElement = if let Some(im) = self.gallery_thumbs.get(p).or(shown) {
+                        gpui_kit::img(im.clone()).size(px(52.)).object_fit(ObjectFit::Contain).into_any_element()
+                    } else {
+                        div()
                             .size(px(52.))
                             .flex()
                             .items_center()
@@ -783,7 +789,7 @@ impl Render for ImageView {
                             .rounded(px(4.))
                             .bg(hsla(0., 0., 0., 0.3))
                             .child(Icon::new(L::Image).size(px(16.)).text_color(hsla(0., 0., 1., 0.6)))
-                            .into_any_element(),
+                            .into_any_element()
                     };
                     div()
                         .id(("look-strip-item", i))

@@ -500,6 +500,10 @@ pub struct FolderView {
     picking: bool,
     /// A recent item of the Home page pressed with the left button, and where: moved far enough, it is dragged out (`drag_paths_out`).
     home_press: Option<(PathBuf, Point<Pixels>)>,
+    /// macOS: a file row pressed with the left button, kept until mouse-up or drag start. Pressing
+    /// Cmd while it is held (Cmd+Tab) promotes it straight to a native drag session.
+    #[cfg(target_os = "macos")]
+    file_press: Option<FileDragPaths>,
     /// Ctrl and the wheel turned so far toward the next size step (a touchpad turns in small pixel steps).
     zoom_acc: f32,
     /// The mouse went down on an item's name (set by the name label, read by the row).
@@ -687,6 +691,8 @@ impl FolderView {
             pending_rename: false,
             picking: false,
             home_press: None,
+            #[cfg(target_os = "macos")]
+            file_press: None,
             zoom_acc: 0.0,
             name_hit: false,
             slow_click: None,
@@ -2753,6 +2759,10 @@ impl FolderView {
 
     fn on_row_mouse_down(&mut self, vi: usize, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
+        #[cfg(target_os = "macos")]
+        {
+            self.file_press = None;
+        }
         // before anything changes: was this the only selected item, in a focused, active list?
         let on_name = std::mem::take(&mut self.name_hit);
         let was_renaming = self.renaming.is_some();
@@ -2823,6 +2833,13 @@ impl FolderView {
                 self.pending_collapse = Some(vi);
             }
         }
+        #[cfg(target_os = "macos")]
+        if self.renaming.is_none() && !self.picking && matches!(self.location(), Location::Path(_)) {
+            let files = self.file_drag_paths_for(ei);
+            if !files.entries().is_empty() {
+                self.file_press = Some(files);
+            }
+        }
         self.drag_origin = Some(ev.position);
         // Explorer: a click on the name of the item that was already the only one selected
         // renames it, once the double-click time passes without a second click or a drag
@@ -2869,14 +2886,25 @@ impl FolderView {
         (!dots.is_empty()).then(|| h_flex().gap_1().items_center().flex_shrink_0().children(dots).into_any_element())
     }
 
+    #[cfg(target_os = "macos")]
+    fn file_drag_indices_for(&self, ei: u32) -> Vec<u32> {
+        std::iter::once(ei).chain(self.visible.iter().copied().filter(|&i| i != ei && self.selected.contains(&ei) && self.selected.contains(&i))).collect()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn file_drag_paths_for(&self, ei: u32) -> FileDragPaths {
+        let indices = self.file_drag_indices_for(ei);
+        FileDragPaths::new(indices.iter().filter_map(|&i| Some((self.path_of(i)?, self.entries[i as usize].is_dir()))))
+    }
+
     fn file_drag_source(&self, element: Stateful<Div>, ei: u32, cx: &Context<Self>) -> Stateful<Div> {
         #[cfg(target_os = "macos")]
         {
             if self.renaming.is_some() || self.picking || !matches!(self.location(), Location::Path(_)) {
                 return element;
             }
-            let indices: Vec<u32> = std::iter::once(ei).chain(self.visible.iter().copied().filter(|&i| i != ei && self.selected.contains(&ei) && self.selected.contains(&i))).collect();
-            let files = FileDragPaths::new(indices.iter().filter_map(|&i| Some((self.path_of(i)?, self.entries[i as usize].is_dir()))));
+            let indices = self.file_drag_indices_for(ei);
+            let files = self.file_drag_paths_for(ei);
             let paths = ExternalPaths(files.entries().iter().map(|(p, _)| p.clone()).collect());
             let me = cx.entity().downgrade();
             element
@@ -2885,6 +2913,7 @@ impl FolderView {
                         v.drag_origin = None;
                         v.pending_collapse = None;
                         v.slow_click = None;
+                        v.file_press = None;
                         let settings = cx.global::<crate::settings::Settings>();
                         let (thumbs, show_ext) = (settings.show_thumbnails, settings.show_extensions);
                         let grid = v.view_mode == ViewMode::Grid;
@@ -2910,6 +2939,32 @@ impl FolderView {
         {
             let _ = (ei, cx);
             element
+        }
+    }
+
+    /// macOS: Cmd is pressed while a file is still held down. Cmd+Tab is about to switch apps,
+    /// and once the app is inactive GPUI will not get the mouse moves needed to promote a drag
+    /// from outside the window, so start the native file drag session now while the mouse-down
+    /// event is still live. Deferred because AppKit drag callbacks can arrive during start.
+    fn on_modifiers_changed(&mut self, ev: &ModifiersChangedEvent, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        {
+            if !ev.modifiers.platform {
+                return;
+            }
+            let Some(files) = self.file_press.take() else {
+                return;
+            };
+            let payload = ExternalDragPayload::Files(files);
+            window.defer(cx, move |window, cx| {
+                if !window.start_external_file_drag(payload, cx) {
+                    log::debug!("file drag: could not start a native drag session on Cmd");
+                }
+            });
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (ev, window, cx);
         }
     }
 
@@ -4432,6 +4487,10 @@ impl FolderView {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                            #[cfg(target_os = "macos")]
+                            {
+                                this.file_press = None;
+                            }
                             window.focus(&this.focus, cx);
                             // Settings → "Double-click an empty area to go up": when both clicks were made on the empty area of
                             // this listing (a double click that opened this folder does not also leave it)
@@ -4460,6 +4519,13 @@ impl FolderView {
                         }),
                     )
                     .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
+                        #[cfg(target_os = "macos")]
+                        {
+                            let _ = window;
+                            if ev.pressed_button != Some(MouseButton::Left) {
+                                this.file_press = None;
+                            }
+                        }
                         if this.marquee.is_some() {
                             if ev.pressed_button == Some(MouseButton::Left) {
                                 this.update_marquee(ev.position, cx);
@@ -4471,12 +4537,14 @@ impl FolderView {
                         }
                         #[cfg(not(target_os = "macos"))]
                         this.on_drag_motion(ev, window, cx);
-                        #[cfg(target_os = "macos")]
-                        let _ = window;
                     }))
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                            #[cfg(target_os = "macos")]
+                            {
+                                this.file_press = None;
+                            }
                             // a press inside a multi-selection that was no drag: one item stays
                             if let Some(vi) = this.pending_collapse.take()
                                 && this.drag_origin.is_some()
@@ -5299,6 +5367,12 @@ pub(crate) fn open_in_background(path: PathBuf, cx: &mut App) {
 
 impl Render for FolderView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(target_os = "macos")]
+        if !window.is_window_active() {
+            // A press that lost the window without a drag or mouse-up must not linger into the
+            // next Cmd press.
+            self.file_press = None;
+        }
         if std::mem::take(&mut self.pending_rename) {
             // Create the editor now, but focus it on the next frame: a focus target that is not
             // part of the frame being drawn gets dropped by GPUI.
@@ -5357,6 +5431,7 @@ impl Render for FolderView {
             .id("folder-view")
             .key_context(FOLDER_CTX)
             .track_focus(&self.focus)
+            .on_modifiers_changed(cx.listener(Self::on_modifiers_changed))
             .size_full()
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.move_cursor(this.row_step(), false, cx)))
             .on_action(cx.listener(|this, _: &SelectPrev, _, cx| this.move_cursor(-this.row_step(), false, cx)))

@@ -696,17 +696,21 @@ fn under_excluded(list: &[String], root: &Path, dir: &Path) -> bool {
 
 fn build(slot: &Slot) -> Option<Index> {
     let start = Instant::now();
-    let Ok(rd) = std::fs::read_dir(&slot.root) else {
+    if std::fs::read_dir(&slot.root).is_err() {
         slot.state.store(State::Failed as u8, Ordering::Relaxed);
         return None;
-    };
+    }
     let mut index = Index::new(&slot.root);
     let mut scratch = String::new();
-    let mut stack = vec![(rd, 0u32, 0usize)];
-    while let Some((rd, dir_id, depth)) = stack.pop() {
+    // Only the folder's path waits on the stack, never its open handle: a handle for every
+    // folder on the way down kept hundreds of directories open (and a volume could not be
+    // unmounted while the walk held it).
+    let mut stack = vec![(slot.root.clone(), 0u32, 0usize)];
+    while let Some((dir, dir_id, depth)) = stack.pop() {
         if slot.cancel.load(Ordering::Relaxed) {
             return None;
         }
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         for e in rd.flatten() {
             let raw = e.file_name();
             let name = raw.to_string_lossy();
@@ -716,10 +720,8 @@ fn build(slot: &Slot) -> Option<Index> {
             index.add(dir_id, &name, &mut scratch);
             let Ok(ft) = e.file_type() else { continue };
             if ft.is_dir() && !ft.is_symlink() && !skip_inside(&name) && !rf_core::is_package_name(&name) && depth < slot.depth {
-                if let Ok(sub) = std::fs::read_dir(e.path()) {
-                    let id = index.dir_id(&e.path());
-                    stack.push((sub, id, depth + 1));
-                }
+                let id = index.dir_id(&e.path());
+                stack.push((e.path(), id, depth + 1));
             }
         }
     }
@@ -1067,7 +1069,9 @@ pub fn local_roots() -> Vec<PathBuf> {
     }
     out.push(PathBuf::from("/Applications"));
     for d in crate::drives::list_drives() {
-        if d.root == Path::new("/") || d.kind == crate::drives::DriveKind::Network {
+        // A read-only volume (macOS's own NTFS mount, a read-only image) has nothing to index
+        // afresh and the walk would hold it open, so it could never be remounted read/write.
+        if d.root == Path::new("/") || d.kind == crate::drives::DriveKind::Network || crate::drives::mounted_read_only(&d.root) {
             continue;
         }
         out.push(d.root);

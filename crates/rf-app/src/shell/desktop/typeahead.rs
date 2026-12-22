@@ -1,9 +1,9 @@
 //! Type-to-select for the desktop. Pure; the clock is a parameter.
 //!
 //! The same rules as the file list (`folder_view::on_typeahead`): typing keeps extending one text for 900 ms after the last key; the
-//! first item whose folded name starts with it is selected, searching from the cursor; the same letter typed again and again cycles
-//! through the items that start with it. The items are taken in column-major order (down the first column, then the next), the order
-//! the desktop reads in. Names are folded with `rf_core::entry::fold_case` so that `I`, `i`, `İ` and `ı` meet.
+//! first item whose folded name starts with it is selected, searching from the cursor. Repeated letters are part of that text
+//! too ("sssss" matches a name that starts with five s's). The items are taken in column-major order (down the first column, then
+//! the next), the order the desktop reads in. Names are folded with `rf_core::entry::fold_case` so that `I`, `i`, `İ` and `ı` meet.
 
 use rf_core::desktop::items::ItemId;
 use rf_core::entry::fold_case;
@@ -29,18 +29,15 @@ impl TypeSelect {
         }
         self.text.push_str(&fold_case(ch));
         self.last_ms = Some(now_ms);
-        let first = self.text.chars().next()?;
-        // one letter typed again and again cycles
-        let single_repeat = self.text.chars().count() > 1 && self.text.chars().all(|c| c == first);
-        let needle = if single_repeat { first.to_string() } else { self.text.clone() };
+        let needle = self.text.as_str();
         let at = cursor.and_then(|c| items.iter().position(|(id, _)| id == c));
         let n = items.len();
         let start = match at {
-            Some(c) if fresh || single_repeat => c + 1,
+            Some(c) if fresh => c + 1,
             Some(c) => c,
             None => 0,
         };
-        (0..n).map(|k| &items[(start + k) % n]).find(|(_, name)| fold_case(name).starts_with(&needle)).map(|(id, _)| id.clone())
+        (0..n).map(|k| &items[(start + k) % n]).find(|(_, name)| fold_case(name).starts_with(needle)).map(|(id, _)| id.clone())
     }
 
     /// Typing is in progress (the Space key then belongs to the name, not to the previewer).
@@ -88,16 +85,17 @@ mod tests {
     }
 
     #[test]
-    fn one_letter_repeated_cycles_through_the_items_that_start_with_it() {
-        let it = items(&["car", "cat", "cow", "dog"]);
+    fn repeated_letters_extend_the_prefix_instead_of_cycling() {
+        let it = items(&["sample.txt", "sssss.webp", "sun.png", "sssss more.txt"]);
         let mut t = TypeSelect::default();
         let mut cur: Option<ItemId> = None;
-        let mut seen = Vec::new();
-        for i in 0..4 {
-            cur = t.key("c", i * 100, &it, cur.as_ref());
-            seen.push(cur.clone().unwrap().as_str().to_string());
+        let mut seen = String::new();
+        for i in 0..5 {
+            cur = t.key("s", i * 100, &it, cur.as_ref());
+            seen = cur.clone().unwrap().as_str().to_string();
         }
-        assert_eq!(seen, ["u:car", "u:cat", "u:cow", "u:car"]);
+        assert_eq!(seen, "u:sssss.webp", "five presses match the name with five s's");
+        assert_eq!(t.text, "sssss");
     }
 
     #[test]

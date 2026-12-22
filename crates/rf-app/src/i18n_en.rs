@@ -2141,6 +2141,11 @@ pub const EN: &[(&str, &str)] = &[
         "ntfsmac is not installed: mounting NTFS volumes for writing needs it (brew install ntfsmac).",
     ),
     ("NTFS: yazma için bağla", "NTFS: mount for writing"),
+    ("NTFS birimi yazma için bağlanamadı.", "The NTFS volume could not be mounted for writing."),
+    (
+        "Tam Disk Erişimi gerekebilir: Ayarlar > Gizlilik ve Güvenlik bölümünde Chanta'ya izin verin.",
+        "Full Disk Access may be needed: allow Chanta in Settings > Privacy & Security.",
+    ),
     ("Terminal yazı tipi", "Terminal font"),
     ("Alt paneldeki terminalin yazı tipi ve boyutu.", "The font and size of the terminal in the panel below."),
     ("NTFS bağlanıyor…", "Mounting NTFS…"),

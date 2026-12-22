@@ -489,6 +489,16 @@ pub fn pill_insets(above: bool, below: bool) -> (f32, f32) {
 
 pub const RADIUS: Pixels = px(8.);
 pub const RADIUS_SM: Pixels = px(6.);
+/// The workspace's rounded cards (sidebar, file list, preview): the corners of the supplied design.
+pub const CARD_RADIUS: Pixels = px(18.);
+/// The sidebar and preview cards share one surface; the file list card is a tone lighter.
+/// Dark uses the design's `#15141b` and `#1c1c25`; light has the matching soft neutrals.
+pub fn side_card_bg(p: &Palette) -> Hsla {
+    if p.dark { hex(0x15141b) } else { hex(0xF4F4F8) }
+}
+pub fn list_card_bg(p: &Palette) -> Hsla {
+    if p.dark { hex(0x1c1c25) } else { hex(0xFFFFFF) }
+}
 pub const ROW_H: Pixels = px(30.);
 pub const TITLEBAR_H: Pixels = px(40.);
 /// Windows 7 Aero glass header height (title bar with the tabs; the navigation row sits under it).

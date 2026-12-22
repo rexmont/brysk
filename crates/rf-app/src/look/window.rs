@@ -426,21 +426,36 @@ impl LookWindow {
         });
     }
 
-    fn drag_out(&self) {
-        let items = vec![self.path.clone()];
-        #[cfg(windows)]
-        let ui_thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
-        #[cfg(not(windows))]
-        let ui_thread = 0u32;
-        #[cfg(windows)]
-        unsafe {
-            let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+    fn drag_out(&self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        {
+            // macOS: start a native file drag on the retained mouse-down event (the viewer body
+            // is not a GPUI drag source because a zoomed picture uses that drag to pan).
+            let payload = ExternalDragPayload::Files(FileDragPaths::new([(self.path.clone(), false)]));
+            window.defer(cx, move |window, cx| {
+                if !window.start_external_file_drag(payload, cx) {
+                    log::warn!("look drag: could not start a native drag session");
+                }
+            });
         }
-        rf_win::sta::run(move |owner| {
-            if let Err(e) = rf_win::dnd::drag_out(owner, ui_thread, &items) {
-                log::warn!("look drag: {e:#}");
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (window, cx);
+            let items = vec![self.path.clone()];
+            #[cfg(windows)]
+            let ui_thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
+            #[cfg(not(windows))]
+            let ui_thread = 0u32;
+            #[cfg(windows)]
+            unsafe {
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
             }
-        });
+            rf_win::sta::run(move |owner| {
+                if let Err(e) = rf_win::dnd::drag_out(owner, ui_thread, &items) {
+                    log::warn!("look drag: {e:#}");
+                }
+            });
+        }
     }
 
     fn is_executable(&self) -> bool {
@@ -596,11 +611,11 @@ impl LookWindow {
                 v.drag_from = (v.drag_by_body && ev.click_count == 1).then_some(ev.position);
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|v, _: &MouseUpEvent, _, _| v.drag_from = None))
-            .on_mouse_move(cx.listener(|v, ev: &MouseMoveEvent, _, _| {
+            .on_mouse_move(cx.listener(|v, ev: &MouseMoveEvent, window, cx| {
                 if let Some(from) = v.drag_from {
                     if ev.pressed_button == Some(MouseButton::Left) && (ev.position - from).magnitude() > 6.0 {
                         v.drag_from = None;
-                        v.drag_out();
+                        v.drag_out(window, cx);
                     }
                 }
             }))

@@ -2708,10 +2708,13 @@ impl Workspace {
                 items.push(Item::action(t!("Diski çıkar"), MenuIcon::Lucide(L::LogOut), with(|_, p, _, cx| Self::eject_volume(p, cx))).hint("Cmd+E"));
             }
             // an NTFS volume macOS mounted read-only: mounted read/write through ntfsmac instead
-            if self.places.read(cx).drives.iter().any(|d| d.root == path && d.fs.eq_ignore_ascii_case("ntfs")) {
-                items.push(Item::action(t!("NTFS: yazma için bağla"), MenuIcon::Lucide(L::HardDrive), with(|ws, p, _, cx| {
+            // (while a mount runs the row says so and the item waits)
+            if self.places.read(cx).drives.iter().any(|d| d.root == path && d.fs.eq_ignore_ascii_case("ntfs") && rf_win::drives::mounted_read_only(&path)) {
+                let mounting = self.places.read(cx).mounting_at(&path);
+                let item = Item::action(t!("NTFS: yazma için bağla"), MenuIcon::Lucide(L::HardDrive), with(|ws, p, _, cx| {
                     ws.places.update(cx, |places, cx| places.remount_ntfs(p, cx));
-                })));
+                }));
+                items.push(if mounting { item.hint(t!("NTFS bağlanıyor…")) } else { item });
             }
             items
         };
@@ -3193,6 +3196,8 @@ impl Workspace {
         };
         let tab = self.active_tab().read(cx);
         let in_folder = tab.location().path().is_some();
+        // a read-only volume (macOS's NTFS mount) takes no new item
+        let writable_here = tab.location().path().is_some_and(crate::folder_view::writable_dir);
         let (sel, _, _) = tab.selection_summary();
         let has_sel = sel > 0;
         // a phone's folder is read-only here: changing commands are greyed out, not refused later
@@ -3267,7 +3272,7 @@ impl Workspace {
             .items_center()
             .when(p.aero7, |d| d.child(crate::theme::aero_bar_gradient(edge, middle).absolute().inset_0()))
             .when(!p.aero7, |d| d.border_b_1().border_color(p.divider))
-            .children(on("new").then(|| drop("cb-new", L::CirclePlus, Some("Yeni"), "Yeni öğe", in_folder, cx, |_, _| crate::ctx_menu::BarMenu::New)))
+            .children(on("new").then(|| drop("cb-new", L::CirclePlus, Some("Yeni"), "Yeni öğe", writable_here, cx, |_, _| crate::ctx_menu::BarMenu::New)))
             // tab actions (the menu that used to sit in the title bar corner): in the toolbar, before Terminal
             .child(
                 div()
@@ -3291,7 +3296,7 @@ impl Workspace {
             )
             .child(cmd("cb-terminal", L::Terminal, "Terminal  (Ctrl+`)", true, cx, |_, w, cx| w.dispatch_action(Box::new(ToggleTerminal), cx)))
             .children(extra("newfolder").then(|| {
-                cmd("cb-newfolder", L::FolderPlus, "Yeni klasör  (Ctrl+Shift+N)", in_folder, cx, |_, w, cx| w.dispatch_action(Box::new(NewFolder), cx))
+                cmd("cb-newfolder", L::FolderPlus, "Yeni klasör  (Ctrl+Shift+N)", writable_here, cx, |_, w, cx| w.dispatch_action(Box::new(NewFolder), cx))
             }))
             .children(on("new").then(sep))
             .children(on("cut").then(|| {
@@ -3622,7 +3627,7 @@ impl Workspace {
                                 .rounded(px(4.))
                                 // over the Aero sidebar glass the badge stays opaque, so the
                                 // letter reads clearly
-                                .bg(if p.aero7 { p.card_bg } else { p.sidebar_bg })
+                                .bg(if p.aero7 { p.card_bg } else { theme::side_card_bg(p) })
                                 .border_1()
                                 .border_color(p.border)
                                 .text_size(px(11.))
@@ -3705,6 +3710,7 @@ impl Workspace {
         let places = self.places.read(cx);
         let pinned = places.pinned.clone();
         let drives = places.drives.clone();
+        let mounting = places.mounting.clone();
         // (the pins and drives are read off the UI thread and are there a moment after the window: see the tags below)
         let places_loaded = places.loaded;
         let rail = self.sidebar_rail;
@@ -3816,27 +3822,52 @@ impl Workspace {
         if !drives.is_empty() {
             col = col.child(header(if cfg!(target_os = "macos") { t!("Birimler") } else { t!("Sürücüler") }));
         }
+        let drive_roots: Vec<std::path::PathBuf> = drives.iter().map(|d| d.root.clone()).collect();
         for (i, d) in drives.into_iter().enumerate() {
             let loc = Location::Path(d.root.clone());
             let active = cur == loc;
             let frac = d.used_fraction();
-            let bar = (d.total > 0).then(|| crate::theme::volume_bar(p, frac).mt(px(5.)).mb(px(2.)).into_any_element());
+            // a volume being mounted read/write says so on its own row, with a pulse while it takes;
+            // the bar comes back once it is mounted
+            let mounting_here = places::mounting_at(&mounting, &d.root);
+            let extra = if mounting_here {
+                Some(
+                    h_flex()
+                        .mt(px(5.))
+                        .mb(px(2.))
+                        .gap_1()
+                        .items_center()
+                        .text_xs()
+                        .text_color(p.text_secondary)
+                        .child(Icon::new(L::LoaderCircle).size(px(12.)))
+                        .with_animation(("sb-drive-mount", i), Animation::new(std::time::Duration::from_millis(1200)).repeat(), |el, t| {
+                            let t = (t * 3.).fract();
+                            el.opacity(0.35 + 0.65 * (1. - (2. * t - 1.).abs()))
+                        })
+                        .when(!rail, |d| d.child(t!("NTFS bağlanıyor…")))
+                        .into_any_element(),
+                )
+            } else {
+                (d.total > 0).then(|| crate::theme::volume_bar(p, frac).mt(px(5.)).mb(px(2.)).into_any_element())
+            };
             // a little air under each volume row: its bar made the rows look glued together
             col = col.child(div().mb(px(4.)).child(self.sidebar_item(
                 ("sb-drive", i).into(),
-                places::drive_icon(&d),
+                if mounting_here { L::LoaderCircle } else { places::drive_icon(&d) },
                 p.text_secondary,
                 crate::places::drive_name(&d),
                 loc,
                 active,
-                bar,
+                extra,
                 p,
                 cx,
             )));
         }
-        // NTFS volumes being mounted read/write (the admin approval is up, or the mount is running): said while it takes
-        for (i, (device, name)) in self.places.read(cx).mounting.clone().into_iter().enumerate() {
-            let _ = device;
+        // volumes being mounted that have no row of their own yet (nothing is mounted there): said while it takes
+        for (i, m) in mounting.iter().enumerate() {
+            if drive_roots.iter().any(|r| places::mounting_at(std::slice::from_ref(m), r)) {
+                continue;
+            }
             col = col.child(
                 h_flex()
                     .id(("sb-mounting", i))
@@ -3849,7 +3880,7 @@ impl Workspace {
                     .text_sm()
                     .text_color(p.text_secondary)
                     .child(Icon::new(L::LoaderCircle).size(px(16.)))
-                    .when(!rail, |d| d.child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(format!("{name} · {}", t!("NTFS bağlanıyor…"))))),
+                    .when(!rail, |d| d.child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(format!("{} · {}", m.name, t!("NTFS bağlanıyor…"))))),
             );
         }
         // phones and cameras under This PC (issue 49: "The phone also doesn't show up as a location in sidebar"); they are no roots of
@@ -4368,6 +4399,11 @@ const RAIL_SNAP: f32 = 120.;
 const SIDEBAR_MAX: f32 = 420.;
 const PREVIEW_MIN: f32 = 220.;
 const PREVIEW_MAX: f32 = 720.;
+
+/// Outer air around the workspace's rounded card row (sidebar / file list / preview) and the
+/// gap between the cards. The radius lives in `theme::CARD_RADIUS`.
+const CARD_MARGIN: f32 = 8.;
+const CARD_GAP: f32 = 10.;
 
 /// Drag payloads for the pane edges.
 #[derive(Clone)]
@@ -4964,16 +5000,15 @@ impl Render for Workspace {
         // hiding the preview, then the sidebar. The settings themselves are not changed.
         const LIST_MIN: f32 = 380.;
         let side_w = if self.sidebar_rail { RAIL_W } else { self.sidebar_w };
-        let show_sidebar = self.sidebar_open && self.compact.is_none() && self.viewport_w >= side_w + LIST_MIN;
+        // Three rounded cards in a row (sidebar, file list, preview) with outer margins and a gap.
+        let show_sidebar = self.sidebar_open && self.compact.is_none() && self.viewport_w >= 2. * CARD_MARGIN + side_w + CARD_GAP + LIST_MIN;
         // (at the right this is the old rule, `viewport_w >= preview_w + LIST_MIN + sidebar`; at the bottom the height decides)
         let preview_bottom = self.preview_at_bottom(cx);
-        let side_used = if show_sidebar { side_w } else { 0. };
-        // The content card keeps its outer margin on both sides when there is no sidebar.
-        let left_inset = if self.compact.is_none() && !show_sidebar { 8. } else { 0. };
-        let content_side_used = side_used + left_inset;
+        // room the sidebar card and the gap after it take out of the padded row
+        let reserved_w = if show_sidebar { side_w + CARD_GAP } else { 0. };
         // (the height and the split's shape matter only to the bottom position: the right one reads nothing else)
         let (viewport_h, preview_stacked) = if preview_bottom { (f32::from(window.viewport_size().height), self.preview_stacked(cx)) } else { (0., false) };
-        let room_for_preview = self.preview_room(preview_bottom, preview_stacked, content_side_used, viewport_h);
+        let room_for_preview = self.preview_room(preview_bottom, preview_stacked, reserved_w, viewport_h);
         // Lenses (the selection pills of the sidebar and of the settings list) exist only while this window shows glass. The sidebar's
         // selected row claims its lens while it is built; a frame without a claim (no selected row, hidden sidebar, the rail) takes it
         // out. The settings lens belongs to the focused pane when that shows Settings: a split tab with Settings in both panes would
@@ -4988,7 +5023,7 @@ impl Render for Workspace {
         // highlights and drives the right pane (a press in it makes that pane the active one).
         let split = self.tabs[self.active].right.is_some();
         let stacked = !cx.global::<crate::settings::Settings>().dual_pane_vertical;
-        let sidebar_right = (show_sidebar && split && !stacked && self.viewport_w >= side_w * 2. + LIST_MIN).then(|| {
+        let sidebar_right = (show_sidebar && split && !stacked && self.viewport_w >= 2. * CARD_MARGIN + side_w * 2. + CARD_GAP * 2. + LIST_MIN).then(|| {
             self.sidebar_drawn_for = Some(true);
             let s = self.render_sidebar(&p, cx);
             self.sidebar_drawn_for = None;
@@ -5053,11 +5088,9 @@ impl Render for Workspace {
                 .w(px(full_w))
                 // (the sidebar inside keeps its full width while the panel's own width moves: nothing in it is laid out anew)
                 .overflow_hidden()
-                // (over glass the screen shows the desktop behind the window, not the window's tint)
-                .bg(if p.aero7 { p.sidebar_bg } else { self.rail_peek_bg.unwrap_or(Hsla { a: 1., ..p.content_bg }) })
-                .border_r_1()
-                .border_color(p.border)
-                .rounded_r(theme::RADIUS)
+                // (the peek is the sidebar card coming out of the rail: same surface and rounded corners)
+                .bg(theme::side_card_bg(&p))
+                .rounded(theme::CARD_RADIUS)
                 .shadow_lg()
                 .on_hover(cx.listener(|this, h: &bool, _, cx| {
                     this.rail_peek[1] = *h;
@@ -5081,8 +5114,8 @@ impl Render for Workspace {
                 )
                 .into_any_element()
         });
-        // (the status bar is the content panel's: the window less the sidebar when it is shown, and the panel's margin)
-        let strip_bar_w = (surface == crate::transfer_view::Surface::Strip).then(|| (f32::from(window.viewport_size().width) - content_side_used - 10.0).max(0.0));
+        // (the status bar is the content panel's: the window less the card margins, the sidebar card and the panel's padding)
+        let strip_bar_w = (surface == crate::transfer_view::Surface::Strip).then(|| (f32::from(window.viewport_size().width) - reserved_w - 2. * CARD_MARGIN - 10.0).max(0.0));
         let cards = (surface == crate::transfer_view::Surface::Card)
             .then(|| crate::transfer_view::cards(&self.ops, &p, if show_statusbar { 44.0 } else { 12.0 }, cx))
             .flatten();
@@ -5256,10 +5289,13 @@ impl Render for Workspace {
                 let sidebar_right = sidebar_right.map(|s| {
                     div()
                         .id("sidebar-slot-right")
+                        .w(px(side_w))
                         .h_full()
                         .flex_shrink_0()
                         .relative()
-                        .when(p.aero7, |d| d.bg(p.sidebar_bg).border_r_1().border_color(p.border))
+                        .rounded(theme::CARD_RADIUS)
+                        .bg(theme::side_card_bg(&p))
+                        .overflow_hidden()
                         // a press here acts on the right pane
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.set_active_pane(true, cx)))
                         .child(s)
@@ -5352,6 +5388,10 @@ impl Render for Workspace {
                         }),
                 )
         });
+        // Each pane lives in its own rounded card: the sidebar and the preview share one surface, the
+        // file list card is a tone lighter; no card has a border.
+        let side_bg = theme::side_card_bg(&p);
+        let list_bg = theme::list_card_bg(&p);
         let preview = if pane_shown && !preview_bottom {
             let target = self.active_tab().read(cx).preview_target();
             self.preview.update(cx, |pv, cx| pv.set_target(target, cx));
@@ -5361,16 +5401,21 @@ impl Render for Workspace {
                     .flex_shrink_0()
                     .h_full()
                     .relative()
-                    .border_l_1()
-                    .border_color(p.divider)
-                    .child(self.preview.clone())
+                    .child(
+                        div()
+                            .size_full()
+                            .rounded(theme::CARD_RADIUS)
+                            .bg(side_bg)
+                            .overflow_hidden()
+                            .child(self.preview.clone()),
+                    )
                     .child(resize_handle("preview-resize", ResizePreview, true)),
             )
         } else {
             None
         };
-        let bottom_pane = self.preview_bottom_pane(preview_dock::BottomFrame { bottom: preview_bottom, shown: pane_shown, stacked: preview_stacked, side_w: content_side_used, viewport_h }, &p, cx);
-        // the file list's slot, and the row that holds it with the shelf and the preview pane (at the right, or under them)
+        let bottom_pane = self.preview_bottom_pane(preview_dock::BottomFrame { bottom: preview_bottom, shown: pane_shown, stacked: preview_stacked, side_w: reserved_w, viewport_h }, &p, cx);
+        // the file list's slot and the row that holds it with the shelf
         let list_slot = div()
             .flex_1()
             .min_w_0()
@@ -5380,10 +5425,122 @@ impl Render for Workspace {
             .drag_over::<TabDrag>(move |s, _, _, _| s.bg(p.selection))
             .on_drop(cx.listener(|this, d: &TabDrag, window, cx| this.detach_tab(d.ix, window, cx)))
             .child(content);
-        let main_row: AnyElement = if preview_bottom {
-            self.preview_bottom_row(list_slot, shelf, bottom_pane, cx)
-        } else {
-            h_flex().flex_1().min_h_0().child(list_slot).children(shelf).children(preview).into_any_element()
+        // At the bottom position the pane card sits under the list card; measure the split area
+        // (the list area plus the pane) like the old single-card row did.
+        let list_row = {
+            let (area, pane_h) = self.preview_dock.bottom_measure();
+            let me = cx.entity().downgrade();
+            let bottom = preview_bottom;
+            h_flex()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(list_slot)
+                .children(shelf)
+                .when(bottom, |d| {
+                    d.child(
+                        canvas(
+                            move |bounds, _, cx| {
+                                let h = f32::from(bounds.size.height) + pane_h.get();
+                                if (area.replace(h) - h).abs() > 0.5 {
+                                    let _ = me.update(cx, |_, cx| cx.notify());
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                })
+        };
+        let content_card = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .rounded(theme::CARD_RADIUS)
+            .bg(list_bg)
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .children(card_commandbar)
+            .children(filter_strip)
+            .child(list_row)
+            // the floating card of a running operation (Settings → Aktarım ilerlemesi → Yüzen kart)
+            .children(cards)
+            .children(star_strip)
+            .children(donate_strip)
+            // the terminal panel sits above the status bar, full width
+            .children(self.terminal.clone())
+            .when(show_statusbar, |d| d.child(status))
+            .children(picker_footer);
+        let sidebar_slot = sidebar.map(|s| {
+            div()
+                .id("sidebar-slot")
+                .w(px(side_w))
+                .h_full()
+                .relative()
+                .flex_shrink_0()
+                // with a split, a press here acts on the left pane
+                .when(split, |d| d.on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.set_active_pane(false, cx))))
+                .child(
+                    div()
+                        .relative()
+                        .size_full()
+                        .rounded(theme::CARD_RADIUS)
+                        .bg(side_bg)
+                        .overflow_hidden()
+                        .child(s)
+                        .child(resize_handle("sidebar-resize", ResizeSidebar, false)),
+                )
+                // on the rail, hovering opens the full sidebar over the content
+                .on_hover(cx.listener(|this, h: &bool, window, cx| {
+                    if this.sidebar_rail && this.rail_peek[0] != *h {
+                        if *h && !this.rail_peek[1] {
+                            // before the sidebar covers it: a column near the rail's
+                            // left edge, clear of the icons
+                            let s = window.scale_factor();
+                            let height = f32::from(window.viewport_size().height);
+                            let at = |v: f32| (v * s) as i32;
+                            // (over glass the screen shows the desktop behind the window, not the window's tint)
+                            this.rail_peek_bg = rf_win::window::screen_color(crate::look::window::hwnd_of(window), at(3.), at(110.), at(height - 60.))
+                                .filter(|_| this.glass_hwnd == 0)
+                                .map(|[r, g, b]| Hsla::from(gpui_kit::rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b))));
+                        }
+                        this.rail_peek[0] = *h;
+                        cx.notify();
+                    }
+                }))
+                // drawn after the list and the preview, so it lies over them
+                .children(peek.map(|d| deferred(d).with_priority(1)))
+        });
+        let cards_row = {
+            let row = h_flex()
+                .id("workspace-cards")
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                // the outer air around the cards and the gap between them
+                .px(px(CARD_MARGIN))
+                .pt(px(CARD_MARGIN))
+                .pb(px(CARD_MARGIN))
+                .gap(px(CARD_GAP))
+                .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizePreview>, _, cx| {
+                    // the preview card's right edge is CARD_MARGIN in from the row's right edge
+                    let w = f32::from(e.bounds.right() - e.event.position.x) - CARD_MARGIN;
+                    this.set_pane_width(false, w, cx);
+                }))
+                .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizeSidebar>, _, cx| {
+                    // the sidebar card starts CARD_MARGIN in from the row's left edge
+                    let w = f32::from(e.event.position.x - e.bounds.left()) - CARD_MARGIN;
+                    this.set_pane_width(true, w, cx);
+                }))
+                .children(sidebar_slot);
+            let row = if preview_bottom {
+                row.child(self.preview_bottom_row(content_card, bottom_pane, cx))
+            } else {
+                row.child(content_card).children(preview)
+            };
+            row.into_any_element()
         };
 
         v_flex()
@@ -5570,87 +5727,7 @@ impl Render for Workspace {
             .child(titlebar)
             .child(toolbar)
             .children(aero_commandbar)
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizePreview>, _, cx| {
-                        // the content card ends 8 px (mr_2) before the row's right edge
-                        // mr_2 (8 px) + the card's 1 px border
-                        let w = f32::from(e.bounds.right() - e.event.position.x) - 9.;
-                        this.set_pane_width(false, w, cx);
-                    }))
-                    .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizeSidebar>, _, cx| {
-                        let w = f32::from(e.event.position.x - e.bounds.left());
-                        this.set_pane_width(true, w, cx);
-                    }))
-                    .children(sidebar.map(|s| {
-                        div()
-                            .id("sidebar-slot")
-                            .h_full()
-                            .relative()
-                            .flex_shrink_0()
-                            // with a split, a press here acts on the left pane
-                            .when(split, |d| d.on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.set_active_pane(false, cx))))
-                            // Windows 7 Aero: the sidebar is a flat pane of its own glass over the
-                            // window veil (no gradient and no wallpaper wash); its strength is the
-                            // settings' Aero glass value (`Palette::sidebar_bg`).
-                            .when(p.aero7, |d| d.bg(p.sidebar_bg).border_r_1().border_color(p.border))
-                            .child(s)
-                            .child(resize_handle("sidebar-resize", ResizeSidebar, false))
-                            // on the rail, hovering opens the full sidebar over the content
-                            .on_hover(cx.listener(|this, h: &bool, window, cx| {
-                                if this.sidebar_rail && this.rail_peek[0] != *h {
-                                    if *h && !this.rail_peek[1] {
-                                        // before the sidebar covers it: a column near the rail's
-                                        // left edge, clear of the icons
-                                        let s = window.scale_factor();
-                                        let height = f32::from(window.viewport_size().height);
-                                        let at = |v: f32| (v * s) as i32;
-                                        // (over glass the screen shows the desktop behind the window, not the window's tint)
-                                        this.rail_peek_bg = rf_win::window::screen_color(crate::look::window::hwnd_of(window), at(3.), at(110.), at(height - 60.))
-                                            .filter(|_| this.glass_hwnd == 0)
-                                            .map(|[r, g, b]| Hsla::from(gpui_kit::rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b))));
-                                    }
-                                    this.rail_peek[0] = *h;
-                                    cx.notify();
-                                }
-                            }))
-                            // drawn after the list and the preview, so it lies over them
-                            .children(peek.map(|d| deferred(d).with_priority(1)))
-                    }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            // Windows 7 Aero: the file pane is flush with the window's right edge
-                            // (like the sidebar on the left) and has square corners; the Fluent
-                            // look keeps its rounded, inset card.
-                            .when(!p.aero7, |d| d.mr_2())
-                            .when(!p.aero7 && left_inset > 0., |d| d.ml_2())
-                            .when(!p.aero7, |d| d.rounded(theme::RADIUS))
-                            .bg(p.content_bg)
-                            .border_1()
-                            .border_color(p.border)
-                            .overflow_hidden()
-                            .flex()
-                            .flex_col()
-                            .children(card_commandbar)
-                            .children(filter_strip)
-                            .child(main_row)
-                            // the floating card of a running operation (Settings → Aktarım ilerlemesi → Yüzen kart)
-                            .children(cards)
-                            .children(star_strip)
-                            .children(donate_strip)
-                            // the terminal panel sits above the status bar, full width
-                            .children(self.terminal.clone())
-                            .when(show_statusbar, |d| d.child(status))
-                            .children(picker_footer),
-                    ),
-            )
-            // Windows 7 Aero: the file pane reaches the window's bottom edge (no 8 px strip under it)
-            .when(!p.aero7, |d| d.child(div().h(px(8.))))
+            .child(cards_row)
             // Windows 7 Aero: the glass rim around the window and the caption buttons on the
             // header, over the content but under the flyouts and dialogs below.
             .children(p.aero7.then(|| {

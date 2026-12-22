@@ -24,8 +24,6 @@ use super::*;
 /// The row's height is not known before the first frame has been laid out: until then the window minus about this much of chrome
 /// (title bar, toolbar, command bar, status bar) stands in for it.
 const FALLBACK_CHROME_H: f32 = 190.;
-/// The content card's right margin and its two borders: the area the pane has is that much narrower than the window minus the sidebar.
-const CARD_SIDE: f32 = 10.;
 
 /// Drag payload of the pane's top edge.
 #[derive(Clone)]
@@ -48,8 +46,10 @@ pub(super) struct BottomFrame {
 pub struct Dock {
     /// The wanted height (the setting), clamped to the absolute range.
     height: f32,
-    /// The height of the row that holds the list and the pane, as the last frame laid it out (0 = not measured yet).
+    /// The height of the area the list and the pane share, as the last frame laid it out (0 = not measured yet).
     area_h: Rc<Cell<f32>>,
+    /// The height the pane card got on the last frame (0 while it is hidden or at the right).
+    pane_h: Rc<Cell<f32>>,
     /// Debounced settings write after a drag.
     save: Option<Task<()>>,
     /// The pane has been given a wide box and not yet told that it is back at the right (so the right position costs no call per frame).
@@ -58,7 +58,13 @@ pub struct Dock {
 
 impl Dock {
     pub fn new(stored_height: f32) -> Self {
-        Dock { height: pp::stored_height(stored_height), area_h: Rc::new(Cell::new(0.)), save: None, told_wide: false }
+        Dock { height: pp::stored_height(stored_height), area_h: Rc::new(Cell::new(0.)), pane_h: Rc::new(Cell::new(0.)), save: None, told_wide: false }
+    }
+
+    /// The cells the file-list row writes and reads to measure the bottom split area: the area is
+    /// the list area plus the pane card's height, so it stays independent of the cards' chrome.
+    pub(super) fn bottom_measure(&self) -> (Rc<Cell<f32>>, Rc<Cell<f32>>) {
+        (self.area_h.clone(), self.pane_h.clone())
     }
 
     fn area_h(&self, viewport_h: f32) -> f32 {
@@ -118,13 +124,16 @@ impl Workspace {
         self.preview_dock.sync_height(saved);
     }
 
-    /// Whether the pane has room in its place. At the right this is the rule the window always had (the list keeps its width).
-    /// `viewport_h` is read only for the bottom position (0 is fine for the right).
+    /// Whether the pane has room in its place. At the right the list keeps its width; the window's
+    /// outer card margins and the gap between cards are taken off the row first. `side_w` is the
+    /// sidebar card plus the gap after it when the sidebar is shown. `viewport_h` is read only for
+    /// the bottom position (0 is fine for the right).
     pub(super) fn preview_room(&self, bottom: bool, stacked: bool, side_w: f32, viewport_h: f32) -> bool {
+        let row_w = self.viewport_w - 2. * CARD_MARGIN;
         if bottom {
-            pp::bottom_fits(self.viewport_w - side_w - CARD_SIDE, self.preview_dock.area_h(viewport_h), stacked)
+            pp::bottom_fits(row_w - side_w, self.preview_dock.area_h(viewport_h), stacked)
         } else {
-            pp::right_fits(self.viewport_w, side_w, self.preview_w)
+            pp::right_fits(row_w - CARD_GAP, side_w, self.preview_w)
         }
     }
 
@@ -133,6 +142,7 @@ impl Workspace {
     pub(super) fn preview_bottom_pane(&mut self, f: BottomFrame, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let BottomFrame { bottom, shown, stacked, side_w, viewport_h } = f;
         if !bottom {
+            self.preview_dock.pane_h.set(0.);
             if self.preview_dock.told_wide {
                 self.preview_dock.told_wide = false;
                 self.preview.update(cx, |pv, cx| pv.set_wide(None, cx));
@@ -140,16 +150,18 @@ impl Workspace {
             return None;
         }
         if !shown {
+            self.preview_dock.pane_h.set(0.);
             return None;
         }
-        let area_w = self.viewport_w - side_w - CARD_SIDE;
+        // the right column between the card margins, less the sidebar card and its gap
+        let area_w = self.viewport_w - 2. * CARD_MARGIN - side_w;
         let h = pp::bottom_layout(area_w, self.preview_dock.area_h(viewport_h), self.preview_dock.height, stacked).pane_h?;
         let target = self.active_tab().read(cx).preview_target();
         self.preview_dock.told_wide = true;
+        self.preview_dock.pane_h.set(h);
         self.preview.update(cx, |pv, cx| {
             pv.set_target(target, cx);
-            // (the top border takes one pixel of the frame)
-            pv.set_wide(Some((area_w, h - 1.)), cx);
+            pv.set_wide(Some((area_w, h)), cx);
         });
         Some(
             div()
@@ -157,46 +169,41 @@ impl Workspace {
                 .h(px(h))
                 .flex_shrink_0()
                 .relative()
-                .border_t_1()
-                .border_color(p.divider)
-                .child(self.preview.clone())
+                .child(
+                    div()
+                        .size_full()
+                        .rounded(theme::CARD_RADIUS)
+                        .bg(theme::side_card_bg(p))
+                        .overflow_hidden()
+                        .child(self.preview.clone()),
+                )
                 .child(top_resize_handle("preview-resize-h", ResizePreviewBottom))
                 .into_any_element(),
         )
     }
 
-    /// The row under the command bar for the bottom position: the list (and the shelf) above, the pane under them across the whole width.
-    /// It also measures its own height for the next frame, which is what the pane's limits are worked out from.
-    pub(super) fn preview_bottom_row(&mut self, list: Div, shelf: Option<Div>, pane: Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
-        let cell = self.preview_dock.area_h.clone();
-        let me = cx.entity().downgrade();
+    /// The right column under the command bar for the bottom position: the file list card above, the
+    /// preview card under it with the same gap as the cards beside each other. The list row measures
+    /// the split area (list area + pane) for the next frame.
+    pub(super) fn preview_bottom_row(&mut self, content: Div, pane: Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
+        let area_cell = self.preview_dock.area_h.clone();
         v_flex()
             .id("preview-bottom-row")
             .flex_1()
-            .min_h_0()
+            .min_w_0()
+            .h_full()
             .relative()
-            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizePreviewBottom>, _, cx| {
-                // the pane ends where the row ends: its height is the distance from the pointer to the row's bottom
+            .gap(px(CARD_GAP))
+            // the height of the area the list and the pane share (without the cards' own chrome or the gap)
+            .on_drag_move(cx.listener(move |this, e: &DragMoveEvent<ResizePreviewBottom>, _, cx| {
                 let stacked = this.preview_stacked(cx);
-                let h = pp::height_from_drag(f32::from(e.bounds.bottom()), f32::from(e.event.position.y), f32::from(e.bounds.size.height), stacked);
+                let measured = area_cell.get();
+                let area_h = if measured > 0. { measured } else { (f32::from(e.bounds.size.height) - CARD_GAP).max(0.) };
+                let h = pp::height_from_drag(f32::from(e.bounds.bottom()), f32::from(e.event.position.y), area_h, stacked);
                 this.set_preview_height(h, cx);
             }))
-            .child(h_flex().flex_1().min_h_0().child(list).children(shelf))
+            .child(content)
             .children(pane)
-            .child(
-                canvas(
-                    move |bounds, _, cx| {
-                        let h = f32::from(bounds.size.height);
-                        // a changed height changes what fits: lay out again once with the measured number
-                        if (cell.replace(h) - h).abs() > 0.5 {
-                            let _ = me.update(cx, |_, cx| cx.notify());
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            )
             .into_any_element()
     }
 

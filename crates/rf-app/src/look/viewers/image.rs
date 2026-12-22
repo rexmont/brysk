@@ -64,7 +64,7 @@ impl Viewer for ImageViewer {
         };
         let mut p = Prepared::new((w.max(240.0), h.max(160.0)), title);
         p.overlay_titlebar = true;
-        p.drag_by_body = false;
+        p.drag_by_body = true;
         p.theme = Some(match cx.global::<LookSettings>().look_image_theme {
             LookImageTheme::Dark => ThemeChoice::Dark,
             LookImageTheme::Light => ThemeChoice::Light,
@@ -688,14 +688,21 @@ impl Render for ImageView {
                 v.show_label(cx);
                 cx.notify();
             }))
-            .on_mouse_down(MouseButton::Left, cx.listener(|v, ev: &MouseDownEvent, _, cx| {
+            .on_mouse_down(MouseButton::Left, cx.listener(|v, ev: &MouseDownEvent, window, cx| {
                 if ev.click_count == 2 {
                     v.zoom = None;
                     v.show_label(cx);
                     cx.notify();
                     return;
                 }
-                v.drag = Some(((f32::from(ev.position.x), f32::from(ev.position.y)), v.offset));
+                // Sığdırılmış resimde sürükleme dosyayı dışarı taşır (LookWindow gövde
+                // sürüklemesi); yalnız yakınlaştırılmış resimde sol tuş kaydırmadır.
+                let area = area_of(window);
+                let zoomed = v.layout(area).is_some_and(|(z, fit, _)| (z - fit).abs() > 1e-6);
+                if zoomed {
+                    v.drag = Some(((f32::from(ev.position.x), f32::from(ev.position.y)), v.offset));
+                    cx.stop_propagation();
+                }
             }))
             .on_mouse_down(MouseButton::Right, cx.listener(|v, ev: &MouseDownEvent, window, cx| v.context_menu(ev.position, window, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|v, _: &MouseUpEvent, _, _| v.drag = None))
@@ -758,6 +765,7 @@ impl Render for ImageView {
                     .bg(hsla(0., 0., 0., 0.65))
                     .text_color(white())
                     .text_xs()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .children(self.exif.iter().map(|(k, v)| h_flex().gap_2().child(div().opacity(0.7).child(k.clone())).child(v.clone()))),
             );
         }
@@ -855,6 +863,7 @@ impl Render for ImageView {
                     .bg(hsla(0., 0., 0., 0.45))
                     .cursor_pointer()
                     .hover(|s| s.bg(hsla(0., 0., 0., 0.7)))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |v, _, _, cx| v.step(delta, cx)))
                     .child(Icon::new(icon).size(px(20.)).text_color(white()))
             };

@@ -487,7 +487,13 @@ impl FolderView {
             v.push(Item::action(redo_text(redo), icon(L::Redo2), |_, cx| crate::undo::redo(cx)).hint("Ctrl+Y"));
         }
         let fallback = Rc::new(own_new_items(me));
-        v.push(Item::Sub { label: t!("Yeni").into(), icon: icon(L::CirclePlus), items: Sub::Pending { key: "new", fallback: Some(fallback) } });
+        // A read-only volume (macOS's NTFS mount before it is mounted for writing) can take no
+        // new item: the row is there but off, rather than failing after the click.
+        if crate::folder_view::writable_dir(dir) {
+            v.push(Item::Sub { label: t!("Yeni").into(), icon: icon(L::CirclePlus), items: Sub::Pending { key: "new", fallback: Some(fallback) } });
+        } else {
+            v.push(Item::action(t!("Yeni"), icon(L::CirclePlus), |_, _| {}).enabled(false));
+        }
         v.push(Item::action(t!("Kısayol yapıştır"), icon(L::ClipboardPaste), act(me, |v, w, cx| v.paste_shortcuts(w, cx))).enabled(rf_win::clipboard::has_files()));
         let d = dir.to_path_buf();
         v.push(Item::action(t!("Kenar çubuğuna sabitle"), icon(L::Pin), act(me, move |v, _, cx| v.pin(d.clone(), cx))));
@@ -673,6 +679,12 @@ impl FolderView {
         let items = match which {
             BarMenu::New => {
                 let Some(dir) = self.current_dir() else { return };
+                // nothing new can be made on a read-only volume (macOS's NTFS mount): say why
+                if !crate::folder_view::writable_dir(&dir) {
+                    let items = vec![Item::action(t!("Yeni"), icon(L::CirclePlus), |_, _| {}).enabled(false)];
+                    fluent_menu::show(Menu { quick: Vec::new(), items }, pos, window, cx);
+                    return;
+                }
                 let view = fluent_menu::show(Menu { quick: Vec::new(), items: own_new_items(&me) }, pos, window, cx);
                 // the shell's templates (Word, Excel…) join as soon as the shell answers
                 let (tx, rx) = oneshot::channel();

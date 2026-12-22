@@ -3146,12 +3146,11 @@ impl FolderView {
         self.typeahead.0.push_str(&rf_core::entry::fold_case(ch));
         self.typeahead.1 = now;
         let needle = self.typeahead.0.clone();
-        // Repeating one letter cycles through matches; otherwise search from the cursor.
-        let single_repeat = needle.chars().count() > 1 && needle.chars().all(|c| Some(c) == needle.chars().next());
-        let needle = if single_repeat { needle.chars().next().unwrap().to_string() } else { needle };
+        // Keep extending the typed text, even when it repeats one letter: "sssss" is a
+        // prefix like any other, not a request to cycle through the names that start with "s".
         let n = self.visible.len();
         let start = match self.cursor {
-            Some(c) if fresh || single_repeat => c + 1,
+            Some(c) if fresh => c + 1,
             Some(c) => c,
             None => 0,
         };
@@ -4623,6 +4622,7 @@ impl FolderView {
         let places = self.places.read(cx);
         let pinned = places.pinned.clone();
         let drives = places.drives.clone();
+        let mounting = places.mounting.clone();
         let devices = places.devices.clone();
         let network = places.network.clone();
         let (hidden, cleared) = {
@@ -4672,21 +4672,43 @@ impl FolderView {
             let ejectable = cfg!(target_os = "macos")
                 && matches!(&d.kind, rf_win::drives::DriveKind::Removable | rf_win::drives::DriveKind::Optical);
             let eject_root = d.root.clone();
+            // an NTFS volume macOS mounted read-only can be mounted for writing from here too
+            #[cfg(target_os = "macos")]
+            let ntfs = d.fs.eq_ignore_ascii_case("ntfs") && rf_win::drives::mounted_read_only(&d.root);
+            #[cfg(not(target_os = "macos"))]
+            let ntfs = false;
+            let mounting_here = places::mounting_at(&mounting, &d.root);
+            let mount_root = d.root.clone();
+            let places_entity = self.places.clone();
             let frac = d.used_fraction();
+            let drive_icon = if mounting_here { L::LoaderCircle } else { places::drive_icon(&d) };
+            let icon: AnyElement = if mounting_here {
+                div()
+                    .child(Icon::new(drive_icon).size(px(28.)).text_color(p.text_secondary))
+                    .with_animation(("drive-mount", i), Animation::new(std::time::Duration::from_millis(1200)).repeat(), |el, t| {
+                        let t = (t * 3.).fract();
+                        el.opacity(0.35 + 0.65 * (1. - (2. * t - 1.).abs()))
+                    })
+                    .into_any_element()
+            } else {
+                Icon::new(drive_icon).size(px(28.)).text_color(p.text_secondary).into_any_element()
+            };
             drive_grid = drive_grid.child(
                 card(("drive", i).into())
                     .child(
                         h_flex()
                             .gap_3()
                             .items_center()
-                            .child(Icon::new(places::drive_icon(&d)).size(px(28.)).text_color(p.text_secondary))
+                            .child(icon)
                             .child(
                                 v_flex()
                                     .flex_1()
                                     .gap_1()
                                     .child(div().text_sm().child(crate::places::drive_name(&d)))
                                     .child(crate::theme::volume_bar(p, frac))
-                                    .child(div().text_xs().text_color(p.text_secondary).child(if d.total > 0 {
+                                    .child(div().text_xs().text_color(p.text_secondary).child(if mounting_here {
+                                        t!("NTFS bağlanıyor…").to_string()
+                                    } else if d.total > 0 {
                                         format!("{} {} / {}", format::size(d.free), t!("boş"), format::size(d.total))
                                     } else {
                                         String::new()
@@ -4711,20 +4733,32 @@ impl FolderView {
                             ),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.navigate(Location::Path(root.clone()), cx)))
-                    .when(ejectable, |card| {
+                    .when(ejectable || ntfs, |card| {
                         card.on_mouse_down(
                             MouseButton::Right,
                             cx.listener(move |_, _: &MouseDownEvent, window, cx| {
                                 cx.stop_propagation();
                                 use crate::fluent_menu::{Item, Menu, MenuIcon};
-                                let root = eject_root.clone();
-                                let items = vec![Item::action(t!("Diski çıkar"), MenuIcon::Lucide(L::LogOut), move |_, cx| {
-                                    let root = root.clone();
-                                    crate::status_center::start(cx, t!("Diski çıkar").into(), move |_| {
-                                        rf_win::drives::eject(&root)?;
-                                        Ok(true)
+                                let mut items = Vec::new();
+                                if ntfs {
+                                    let places = places_entity.clone();
+                                    let root = mount_root.clone();
+                                    let item = Item::action(t!("NTFS: yazma için bağla"), MenuIcon::Lucide(L::HardDrive), move |_, cx| {
+                                        let root = root.clone();
+                                        places.update(cx, |p, cx| p.remount_ntfs(root, cx));
                                     });
-                                })];
+                                    items.push(if mounting_here { item.hint(t!("NTFS bağlanıyor…")) } else { item });
+                                }
+                                if ejectable {
+                                    let root = eject_root.clone();
+                                    items.push(Item::action(t!("Diski çıkar"), MenuIcon::Lucide(L::LogOut), move |_, cx| {
+                                        let root = root.clone();
+                                        crate::status_center::start(cx, t!("Diski çıkar").into(), move |_| {
+                                            rf_win::drives::eject(&root)?;
+                                            Ok(true)
+                                        });
+                                    }));
+                                }
                                 crate::fluent_menu::show(Menu { quick: Vec::new(), items }, window.mouse_position(), window, cx);
                             }),
                         )
@@ -5083,6 +5117,20 @@ fn shown_name(e: &Entry, show_ext: bool) -> String {
 }
 
 /// A folder's watcher could not be started: said in the log, on the thread that tried (never the interface's: this asks the disk).
+/// Whether new items can be made in `dir`: its volume is mounted read/write (macOS mounts NTFS
+/// read-only) and the folder lets us write.
+pub(crate) fn writable_dir(dir: &std::path::Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        !rf_win::drives::read_only(dir)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = dir;
+        true
+    }
+}
+
 /// A place that is no folder has nothing to watch and nothing to warn about, it is shown with its error. One way to get there is
 /// an argument another program started us with that is no path at all (in a user's log: "Exportación rápida: C:\Users\User\"),
 /// which is shown here once Explorer has handed it back (see `run`).

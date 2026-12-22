@@ -75,6 +75,15 @@ nfs_mount_release_native() {
   return 1
 }
 
+# nfs_mount_restore_native /dev/diskXsY — puts macOS's own (read-only) mount back when a mount
+# attempt failed after releasing it: the volume stays reachable in the Finder, and the app can
+# offer the mount again. Does nothing when something is already mounted there (a partial NFS).
+nfs_mount_restore_native() {
+  local disk_ident="$1"
+  if mount | grep -q "^${disk_ident} on "; then return 0; fi
+  diskutil mount "$disk_ident" >/dev/null 2>&1 || true
+}
+
 # run_anylinuxfs_mount <device> <fs_driver> [mount_point] [read_only] [ignore_perms] [credential]
 # <device> must already be validate_device()-checked by the caller — this function does
 # not re-validate. Only this function ever prepends "/dev/" (L6: raw /dev/-prefixed
@@ -198,6 +207,9 @@ run_anylinuxfs_mount() {
       && declare -F security_abort_prepared_mount >/dev/null 2>&1; then
       security_abort_prepared_mount "$device" || true
     fi
+    # the volume was released from macOS's mount above: give it back (read-only) so it does not
+    # vanish from the Finder and the app after a failed mount
+    nfs_mount_restore_native "$disk_ident"
     return 1
   fi
 
@@ -212,6 +224,7 @@ run_anylinuxfs_mount() {
       security_abort_prepared_mount "$device" || true
     fi
     echo "mount: anylinuxfs reported success but no NFS mount is present — treating as failed (try 'ntfsmac diagnose')" >&2
+    nfs_mount_restore_native "$disk_ident"
     return 1
   fi
 }

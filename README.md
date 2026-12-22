@@ -1,10 +1,6 @@
 # Çanta
 
 <p align="center">
-  <img src="docs/readme/chanta-banner.png" alt="Çanta banner" width="100%" />
-</p>
-
-<p align="center">
   <strong>A fast, native macOS file manager built in Rust.</strong><br/>
   Browse, copy, move, archive, preview, and manage files with a lightweight desktop-first workflow.
 </p>
@@ -23,26 +19,7 @@
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/screen-1.png" alt="Çanta screenshot 1" width="100%" />
-</p>
-
-<p align="center">
-  <img src="docs/screenshots/screen-2.png" alt="Çanta screenshot 2" width="49%" />
-  <img src="docs/screenshots/screen-3.png" alt="Çanta screenshot 3" width="49%" />
-</p>
-
-<p align="center">
-  <img src="docs/screenshots/screen-4.png" alt="Çanta screenshot 4" width="49%" />
-  <img src="docs/screenshots/screen-5.png" alt="Çanta screenshot 5" width="49%" />
-</p>
-
-<p align="center">
-  <img src="docs/screenshots/screen-6.png" alt="Çanta screenshot 6" width="49%" />
-  <img src="docs/screenshots/screen-7.png" alt="Çanta screenshot 7" width="49%" />
-</p>
-
-<p align="center">
-  <img src="docs/screenshots/screen-8.png" alt="Çanta screenshot 8" width="100%" />
+  <img src="docs/screenshots/app-1.png" alt="Çanta screenshot" width="100%" />
 </p>
 
 ## What Çanta focuses on
@@ -63,10 +40,6 @@
 - Keyboard-friendly navigation (including Enter to open, Cmd+Left/Right history navigation).
 - Drag/drop and context menu actions.
 
-<p align="center">
-  <img src="docs/readme/projects-light.png" alt="File management view" width="900" />
-</p>
-
 ### Archive support
 - Open supported archives directly in Çanta and browse their contents.
 - Extract archives with safety limits (entry count, total size, file size, nesting/path checks).
@@ -76,10 +49,6 @@
 - Search and filtering tools.
 - Preview/inspection workflows.
 - Dark and light UI appearance.
-
-<p align="center">
-  <img src="docs/readme/photos-light.png" alt="Preview and browsing" width="900" />
-</p>
 
 ### Updates (macOS)
 - Sparkle-based update flow for macOS releases.

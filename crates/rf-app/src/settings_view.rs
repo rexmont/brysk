@@ -1879,64 +1879,6 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         },
         cx,
     ));
-    // font
-    let fonts = font_choices(cx);
-    let current_font = s.font.clone().unwrap_or_default();
-    let mut font_opts: Vec<(usize, String)> = vec![(0, t!("Varsayılan").to_string())];
-    font_opts.extend(fonts.iter().enumerate().map(|(i, f)| (i + 1, f.clone())));
-    let cur_ix = fonts.iter().position(|f| *f == current_font).map(|i| i + 1).unwrap_or(0);
-    let fonts2 = fonts.clone();
-    v.push(card(
-        p,
-        L::Type,
-        t!("Yazı tipi"),
-        Some(t!("Arayüzün yazı tipi ailesi ve metin boyutu; seçim hemen uygulanır. Kendi yazı tipi dosyanızı da ekleyebilirsiniz.")),
-        h_flex()
-            .gap_2()
-            .items_center()
-            .child(select_box("font", p, font_opts.iter().find(|(i, _)| *i == cur_ix).map(|x| x.1.clone()).unwrap_or_default(), move |_| {
-                font_opts
-                    .iter()
-                    .map(|(i, l)| {
-                        let name = if *i == 0 { None } else { fonts2.get(i - 1).cloned() };
-                        Choice::new(l.clone(), *i == cur_ix, move |_, cx| {
-                            let n = name.clone();
-                            settings::update(cx, |s| s.font = n)
-                        })
-                    })
-                    .collect()
-            }))
-            // the text size (the windows' rem size follows the theme's font size)
-            .child(select_box("font-size", p, ui_size_label(s.font_size), {
-                let now = s.font_size;
-                move |_| {
-                    UI_SIZES
-                        .iter()
-                        .copied()
-                        .map(|n| Choice::new(ui_size_label(n), n == now, move |_, cx| settings::update(cx, |s| s.font_size = n)))
-                        .collect()
-                }
-            }))
-            // a font file of the user's own: registered now and again at the next start
-            .child(button("font-add", p, t!("Yazı tipi ekle…"), |window, cx| {
-                let rx = cx.prompt_for_paths(PathPromptOptions {
-                    files: true,
-                    directories: false,
-                    multiple: false,
-                    prompt: Some(t!("Yazı tipi dosyası seç").into()),
-                });
-                cx.spawn(async move |cx| {
-                    if let Ok(Ok(Some(paths))) = rx.await
-                        && let Some(path) = paths.into_iter().next()
-                    {
-                        let _ = cx.update(|cx| crate::settings::add_custom_font(cx, &path));
-                    }
-                })
-                .detach();
-                let _ = window;
-            }))
-            .into_any_element(),
-    ));
     // the terminal panel's own font (the shell under the file list)
     let tfonts = font_choices(cx);
     let term_current = s.terminal_font.clone().unwrap_or_default();
@@ -3074,41 +3016,63 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         card(p, L::List, t!("Metinde satır numaraları"), Some(if cfg!(target_os = "macos") { t!("Önizlemede Option+L") } else { t!("Önizlemede Alt+L") }), lsw("look-lines", p, l.look_text_line_numbers, |s, v| s.look_text_line_numbers = v)),
         card(p, L::TextAlignJustify, t!("Metinde sözcük kaydırma"), Some(if cfg!(target_os = "macos") { t!("Önizlemede Option+Z") } else { t!("Önizlemede Alt+Z") }), lsw("look-wrap", p, l.look_text_wrap, |s, v| s.look_text_wrap = v)),
     ]);
-    // text font and size
-    let font_label = if l.look_text_font.is_empty() { t!("Varsayılan").to_string() } else { l.look_text_font.clone() };
-    let cur_font = l.look_text_font.clone();
+    // font (moved from Appearance)
     let fonts = font_choices(cx);
+    let current_font = s.font.clone().unwrap_or_default();
+    let mut font_opts: Vec<(usize, String)> = vec![(0, t!("Varsayılan").to_string())];
+    font_opts.extend(fonts.iter().enumerate().map(|(i, f)| (i + 1, f.clone())));
+    let cur_ix = fonts.iter().position(|f| *f == current_font).map(|i| i + 1).unwrap_or(0);
+    let fonts2 = fonts.clone();
     v.push(card(
         p,
         L::Type,
-        t!("Metin yazı tipi"),
-        None,
-        select_box("look-font", p, font_label, move |_| {
-            std::iter::once(String::new())
-                .chain(fonts.iter().cloned())
-                .map(|f| {
-                    let label = if f.is_empty() { t!("Varsayılan").to_string() } else { f.clone() };
-                    let sel = f == cur_font;
-                    Choice::new(label, sel, move |_, cx| {
-                        let f = f.clone();
-                        look_update(cx, |s| s.look_text_font = f)
+        t!("Yazı tipi"),
+        Some(t!("Arayüzün yazı tipi ailesi ve metin boyutu; seçim hemen uygulanır. Kendi yazı tipi dosyanızı da ekleyebilirsiniz.")),
+        h_flex()
+            .gap_2()
+            .items_center()
+            .child(select_box("font", p, font_opts.iter().find(|(i, _)| *i == cur_ix).map(|x| x.1.clone()).unwrap_or_default(), move |_| {
+                font_opts
+                    .iter()
+                    .map(|(i, l)| {
+                        let name = if *i == 0 { None } else { fonts2.get(i - 1).cloned() };
+                        Choice::new(l.clone(), *i == cur_ix, move |_, cx| {
+                            let n = name.clone();
+                            settings::update(cx, |s| s.font = n)
+                        })
                     })
+                    .collect()
+            }))
+            // the text size (the windows' rem size follows the theme's font size)
+            .child(select_box("font-size", p, ui_size_label(s.font_size), {
+                let now = s.font_size;
+                move |_| {
+                    UI_SIZES
+                        .iter()
+                        .copied()
+                        .map(|n| Choice::new(ui_size_label(n), n == now, move |_, cx| settings::update(cx, |s| s.font_size = n)))
+                        .collect()
+                }
+            }))
+            // a font file of the user's own: registered now and again at the next start
+            .child(button("font-add", p, t!("Yazı tipi ekle…"), |window, cx| {
+                let rx = cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: false,
+                    prompt: Some(t!("Yazı tipi dosyası seç").into()),
+                });
+                cx.spawn(async move |cx| {
+                    if let Ok(Ok(Some(paths))) = rx.await
+                        && let Some(path) = paths.into_iter().next()
+                    {
+                        let _ = cx.update(|cx| crate::settings::add_custom_font(cx, &path));
+                    }
                 })
-                .collect()
-        }),
-    ));
-    let cur_size = l.look_text_font_size.round() as u32;
-    v.push(card(
-        p,
-        L::ALargeSmall,
-        t!("Metin boyutu"),
-        None,
-        select_box("look-font-size", p, format!("{cur_size} px"), move |_| {
-            [11u32, 12, 13, 14, 15, 16, 18, 20, 24]
-                .into_iter()
-                .map(|n| Choice::new(format!("{n} px"), n == cur_size, move |_, cx| look_update(cx, |s| s.look_text_font_size = n as f32)))
-                .collect()
-        }),
+                .detach();
+                let _ = window;
+            }))
+            .into_any_element(),
     ));
     // which file types DirectLook previews
     v.push(card(

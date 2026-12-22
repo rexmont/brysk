@@ -6,34 +6,24 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <link>https://github.com/pishguy/chanta/releases</link>
     <description>Signed macOS updates for Çanta.</description>
     <item>
-      <title>Çanta 0.2.0</title>
-      <pubDate>Mon, 21 Dec 2026 16:00:52 GMT</pubDate>
+      <title>Çanta 0.2.1</title>
+      <pubDate>Tue, 22 Dec 2026 07:01:47 GMT</pubDate>
       <sparkle:version>7</sparkle:version>
-      <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
+      <sparkle:shortVersionString>0.2.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <description sparkle:descriptionFormat="plain-text">Çanta 0.2.0 — first release under the Çanta name.
+      <description sparkle:descriptionFormat="plain-text"># v0.2.1
 
-Çanta is an enhanced macOS fork of Chanta (inspired by and built on
-https://github.com/rexmont/brysk), which is itself based on rustyfiles by Özer Güzel.
-
-Highlights:
-- Aero glass interface: configurable accent and command-bar gradient colours, glass
-  strength, blur, window opacity, text colour and font.
-- Copy/move transfer dialog with progress, live speed chart, per-item and pause-all
-  controls; cancel asks whether to keep or undo partial items.
-- NTFS read/write mounting with the ntfsmac runtime embedded in the app (no separate
-  installation), auto-mount, sidebar status and a context-menu mount action.
-- Dual-sidebar split panes, network server discovery (Bonjour + LAN scan), volume
-  progress bars, hierarchical Desktop tree in the menu-bar icon.
-- Terminal panel: resizable height, configurable font family/size, text selection,
-  Cmd+C/Cmd+V, blinking filled cursor and shell line-editing keys.
-- Enter opens folders and launches files; Cmd+Left / Cmd+Right navigate back/forward.
-- In-app updates via Sparkle from GitHub Releases (pishguy/chanta).</description>
-      <sparkle:fullReleaseNotesLink>https://github.com/pishguy/chanta/releases/tag/v0.2.0</sparkle:fullReleaseNotesLink>
-      <enclosure url="https://github.com/pishguy/chanta/releases/download/v0.2.0/Chanta-0.2.0.dmg" length="74843022" type="application/octet-stream" sparkle:edSignature="eejPuk0LeNWuXybawa44vNry9SJsBPe9bFim4fyDJ74EWlVPd+PP3edx7QmaDSP0CxKTaH7iAZz2sIDGOi5rCg=="></enclosure>
+- Added Aero theme option in Appearance and made it the default.
+- Restored transfer/copy dialog as default progress view.
+- Fixed dashboard removable-device context menu (Eject) on macOS volumes under `/Volumes`.
+- Added plain-text file paths to clipboard when copying files (paste paths in text editors).
+- Updated About page (brysk upstream link, pishguy.ir, ntfs in third-party libraries).
+- Updated README screenshots.</description>
+      <sparkle:fullReleaseNotesLink>https://github.com/pishguy/chanta/releases/tag/v0.2.1</sparkle:fullReleaseNotesLink>
+      <enclosure url="https://github.com/pishguy/chanta/releases/download/v0.2.1/Chanta-0.2.1.dmg" length="72832490" type="application/octet-stream" sparkle:edSignature="1NMbuP+Pzx22Bo9Bh2GiVkKTmnpS1MPyHJAJXw8srzugL1eN8XcQeCNVMFvorKB5oldHUepTJKdlXnUAX6kPCQ=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: g3dcpwnOSf6bdGRA9prSP4iZWyNQB2Hw6C8DaQvBGL0bd+pIWhco3D+s0S1CBfYZ/21Lszwlb+6ZH/EONzjYDg==
-length: 2454
+edSignature: jm0OcsvJ4WL9SUVz0IuGl77UBgOLCOlS6lLVNrcvaSnxuMyfcAGWq3H0UGUM5Pxjkg4d/wxlPvZxAGqjEWV7Ag==
+length: 1764
 -->

@@ -3450,7 +3450,7 @@ fn open_url(url: &'static str) {
 }
 
 /// The upstream project and licence, always shown in About → Open source.
-const UPSTREAM_URL: &str = "https://github.com/gelenmedya/rustyfiles";
+const UPSTREAM_URL: &str = "https://github.com/rexmont/brysk";
 const NOTICE_URL: &str = "https://github.com/pishguy/chanta/blob/main/NOTICE";
 
 /// The attribution notices travel beside LICENSE in every packaged build.
@@ -3670,7 +3670,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
         ),
         section(p, "GitHub"),
         link_row(p, "gh-star", L::Star, t!("GitHub'da yıldız ver"), Some(t!("Çanta işinize yarıyorsa başkalarının da bulmasına yardım eder.")), |_, _| open_url(REPO_URL)),
-        link_row(p, "coffee", L::Coffee, t!("Geliştiriciye bir kahve ısmarla"), Some(t!("Çanta'ı tek başıma geliştiriyorum; her destek, devam etmeme yardım eder.")), |_, _| open_url(crate::installer::DONATE)),
+        link_row(p, "site-dev", L::Globe, "pishguy.ir", Some(crate::i18n::tx("وب‌سایت توسعه‌دهنده", "Developer website")), |_, _| open_url("https://pishguy.ir")),
         link_row(p, "gh-issue", L::MessageSquare, t!("Hata bildir ya da öneride bulun"), None, |_, _| open_url(ISSUES_URL)),
         link_row(p, "gh-notes", L::ScrollText, t!("Sürüm notları"), None, |_, _| open_url(RELEASES_URL)),
         section(p, t!("Topluluk")),
@@ -3696,10 +3696,10 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
             p,
             "upstream",
             L::Globe,
-            "rustyfiles (MIT)",
+            "brysk (MIT)",
             Some(crate::i18n::tx(
-                "Çanta, rexmont/chanta projesinin geliştirilmiş bir çatalıdır; o da Özer Güzel'in rustyfiles projesine dayanır. MIT lisansı.",
-                "Çanta is an enhanced fork of rexmont/chanta, which in turn is based on rustyfiles by Özer Güzel. MIT licensed.",
+                "Çanta, rexmont/brysk projesinden ilham alan gelişmiş bir çatallanmaktır; o da Özer Güzel'in rustyfiles projesine dayanır. MIT lisansı.",
+                "Çanta is an enhanced fork inspired by rexmont/brysk, which in turn is based on rustyfiles by Özer Güzel. MIT licensed.",
             )),
             |_, _| open_url(UPSTREAM_URL),
         ),
@@ -3737,6 +3737,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
                     ("gpui-kit", "Apache-2.0"),
                     ("objc2, block2, dispatch2", "MIT"),
                     ("core-foundation", "MIT / Apache-2.0"),
+                    ("ntfs", "MIT / Apache-2.0"),
                     ("finder-replace (Rust port)", "MIT · Mikhail Khrustik"),
                     ("Lucide icons", "ISC"),
                     ("zip, sevenz-rust2, tar, flate2, zstd", "MIT / Apache-2.0"),

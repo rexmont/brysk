@@ -11,7 +11,7 @@ use std::sync::{Mutex, OnceLock};
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2_app_kit::{NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardWriting};
+use objc2_app_kit::{NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardWriting};
 use objc2_foundation::{NSArray, NSData, NSString, NSURL};
 
 use crate::fileops::Transfer;
@@ -53,6 +53,12 @@ pub fn set_files(_owner: HWND, paths: &[PathBuf], kind: Transfer) -> anyhow::Res
         urls.iter().map(|u| ProtocolObject::from_retained(u.clone())).collect();
     let arr = NSArray::from_retained_slice(&objects);
     let ok = pb.writeObjects(&arr);
+    // Also publish plain-text paths so text editors (TextEdit, Terminal, etc.) receive paths on paste.
+    let text = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>().join("\n");
+    unsafe {
+        pb.addTypes_owner(&NSArray::from_slice(&[NSPasteboardTypeString]), None);
+        pb.setString_forType(&NSString::from_str(&text), NSPasteboardTypeString);
+    }
     SEQUENCE.fetch_add(1, Ordering::Relaxed);
     anyhow::ensure!(ok, "pano yazılamadı");
     *cut().lock().unwrap() = (kind == Transfer::Move).then(|| (pb.changeCount(), paths.to_vec()));

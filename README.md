@@ -22,24 +22,28 @@
 
 ## Screenshots
 
-### Workspace view
 <p align="center">
-  <img src="docs/readme/projects-dark.png" alt="Çanta projects view (dark)" width="49%" />
-  <img src="docs/readme/projects-light.png" alt="Çanta projects view (light)" width="49%" />
+  <img src="docs/screenshots/screen-1.png" alt="Çanta screenshot 1" width="100%" />
 </p>
 
-### Photo / media browsing
 <p align="center">
-  <img src="docs/readme/photos-dark.png" alt="Çanta photos view (dark)" width="49%" />
-  <img src="docs/readme/photos-light.png" alt="Çanta photos view (light)" width="49%" />
+  <img src="docs/screenshots/screen-2.png" alt="Çanta screenshot 2" width="49%" />
+  <img src="docs/screenshots/screen-3.png" alt="Çanta screenshot 3" width="49%" />
 </p>
 
-### Dock / app presence
 <p align="center">
-  <img src="docs/readme/dock.png" alt="Çanta dock icon" width="420" />
+  <img src="docs/screenshots/screen-4.png" alt="Çanta screenshot 4" width="49%" />
+  <img src="docs/screenshots/screen-5.png" alt="Çanta screenshot 5" width="49%" />
 </p>
 
----
+<p align="center">
+  <img src="docs/screenshots/screen-6.png" alt="Çanta screenshot 6" width="49%" />
+  <img src="docs/screenshots/screen-7.png" alt="Çanta screenshot 7" width="49%" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/screen-8.png" alt="Çanta screenshot 8" width="100%" />
+</p>
 
 ## What Çanta focuses on
 

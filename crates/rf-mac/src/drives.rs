@@ -161,11 +161,16 @@ fn drives_from_mounts(mounts: &[libc::statfs]) -> Vec<Drive> {
         }
         let name = root.file_name().map(|n| n.to_string_lossy()).unwrap_or("Macintosh HD".into());
         let label = name.strip_suffix(".localized").unwrap_or(&name).to_string();
+        let mut kind = kind_of(&fs, st.f_flags);
+        // External/user-mounted volumes under /Volumes are ejectable; treat as Removable so UI shows eject.
+        if matches!(kind, DriveKind::Fixed | DriveKind::Unknown) && root.parent() == Some(Path::new("/Volumes")) {
+            kind = DriveKind::Removable;
+        }
         out.push(Drive {
             root,
             letter: 'A',
             label,
-            kind: kind_of(&fs, st.f_flags),
+            kind,
             total: st.f_blocks.saturating_mul(u64::from(st.f_bsize)),
             free: st.f_bavail.saturating_mul(u64::from(st.f_bsize)),
             fs,

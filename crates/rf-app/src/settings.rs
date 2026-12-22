@@ -63,7 +63,6 @@ impl CopyVerify {
 #[serde(rename_all = "lowercase")]
 pub enum TransferProgress {
     /// A strip in the status bar of every window.
-    #[default]
     StatusBar,
     /// A card at the bottom right corner of the window's content.
     #[serde(rename = "card")]
@@ -73,6 +72,7 @@ pub enum TransferProgress {
     StatusCenter,
     /// A Windows 7 style dialog in the middle of the window: every running transfer in one
     /// panel, with its bars, speed chart, places and pause.
+    #[default]
     #[serde(rename = "dialog")]
     Dialog,
 }
@@ -451,6 +451,10 @@ pub struct Settings {
     /// The macOS home folder was pinned below Applications once; later changes are kept.
     #[serde(default)]
     pub home_pinned: bool,
+
+    /// One-time migration: switch old default transfer progress (StatusBar) to Dialog.
+    #[serde(default)]
+    pub transfer_dialog_defaulted: bool,
     /// Folder aliases: `@name` in the address box (Files' folder aliases).
     pub folder_aliases: std::collections::BTreeMap<String, PathBuf>,
     /// The drives that are not listed (the sidebar, the Home page, the address bar's list of drives), as letters ("V"). A drive
@@ -824,6 +828,7 @@ impl Default for Settings {
             pinned: None,
             apps_pinned: false,
             home_pinned: false,
+            transfer_dialog_defaulted: false,
             folder_aliases: Default::default(),
             hidden_drives: Vec::new(),
             accent_color: String::new(),
@@ -908,7 +913,7 @@ impl Default for Settings {
             auto_mount_ntfs: true,
             copy_verify: CopyVerify::Off,
             copy_speed_limit: 0,
-            transfer_progress: TransferProgress::StatusBar,
+            transfer_progress: TransferProgress::Dialog,
             thumb_cache_mb: None,
             show_libraries: false,
             sidebar_tree: false,
@@ -1264,6 +1269,14 @@ impl Settings {
                 }
                 self.home_pinned = true;
             }
+        }
+
+        // Make transfer dialog the default for existing installs that still have the old default.
+        if !self.transfer_dialog_defaulted {
+            if self.transfer_progress == TransferProgress::StatusBar {
+                self.transfer_progress = TransferProgress::Dialog;
+            }
+            self.transfer_dialog_defaulted = true;
         }
         // "details" was the default before 0.3.3, so it says nothing about a choice: move it
         // once to "adaptive" (plain folders still open as details). Grid and columns stay.

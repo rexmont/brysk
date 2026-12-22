@@ -1,6 +1,10 @@
 # Çanta
 
 <p align="center">
+  <img src="docs/readme/chanta-banner.png" alt="Çanta banner" width="100%" />
+</p>
+
+<p align="center">
   <strong>A fast, native macOS file manager built in Rust.</strong><br/>
   Browse, copy, move, archive, preview, and manage files with a lightweight desktop-first workflow.
 </p>
@@ -58,10 +62,16 @@
 - List, navigate, open, copy, move, rename, and delete files/folders.
 - Keyboard-friendly navigation (including Enter to open, Cmd+Left/Right history navigation).
 - Drag/drop and context menu actions.
+- Dedicated transfer dialog for copy/move operations with progress details.
 
 <p align="center">
   <img src="docs/screenshots/screen-2.png" alt="Çanta file management" width="100%" />
 </p>
+
+### Panes, sidebar & navigation
+- Multi-pane/tab workflow with a dedicated sidebar.
+- Improved command bar for quick navigation and actions.
+- Internal network visibility and browsing for local network locations.
 
 ### Archive support
 - Open supported archives directly in Çanta and browse their contents.
@@ -72,6 +82,7 @@
 - Search and filtering tools.
 - Preview/inspection workflows.
 - Dark and light UI appearance.
+- Manual appearance settings for customizing the app look (theme/colors/UI style).
 
 <p align="center">
   <img src="docs/screenshots/screen-3.png" alt="Çanta UI" width="100%" />

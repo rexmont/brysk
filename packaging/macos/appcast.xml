@@ -6,6 +6,22 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <link>https://github.com/pishguy/chanta/releases</link>
     <description>Signed macOS updates for Çanta.</description>
     <item>
+      <title>Çanta 0.2.2</title>
+      <pubDate>Tue, 22 Dec 2026 15:48:15 GMT</pubDate>
+      <sparkle:version>8</sparkle:version>
+      <sparkle:shortVersionString>0.2.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <description sparkle:descriptionFormat="plain-text"># v0.2.2
+
+- Fixed file drag and drop across apps: press and hold a file, press Cmd (Cmd+Tab) and drop it into another app. A native macOS drag session now starts on Cmd or window deactivation instead of waiting for a mouse move outside the window (vendored GPUI patch, see `vendor/gpui-pre/FORK.md`).
+- Fixed Settings scrolling lag: the installed font list and DirectLook look settings are cached instead of rebuilt on every drawn frame.
+- Fixed DirectLook's image thumbnail strip showing an empty placeholder under the current picture.
+- Fixed previews getting stuck on an old DirectLook helper: a helper from a deleted or replaced app copy is now detected as stale even when its binary path no longer exists.
+- Moved the interface font settings to the DirectLook section of Settings and removed the duplicate DirectLook text font controls.</description>
+      <sparkle:fullReleaseNotesLink>https://github.com/pishguy/chanta/releases/tag/v0.2.2</sparkle:fullReleaseNotesLink>
+      <enclosure url="https://github.com/pishguy/chanta/releases/download/v0.2.2/Chanta-0.2.2.dmg" length="73425091" type="application/octet-stream" sparkle:edSignature="YLLCMV1x/D9S4EZzJLtDgBSTLRtOQZPbE7qI22VI8ZWK+tMnMvC3qskWW4xiEMuvDTz2145qn8sPYqxkpKEECg=="></enclosure>
+    </item>
+    <item>
       <title>Çanta 0.2.1</title>
       <pubDate>Tue, 22 Dec 2026 07:01:47 GMT</pubDate>
       <sparkle:version>7</sparkle:version>
@@ -24,6 +40,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: jm0OcsvJ4WL9SUVz0IuGl77UBgOLCOlS6lLVNrcvaSnxuMyfcAGWq3H0UGUM5Pxjkg4d/wxlPvZxAGqjEWV7Ag==
-length: 1764
+edSignature: a6SUF/AjxUNjwW/AOueGgaWMgjjGIkH+s7qXFNkBNfSeVTf7VeiwkkMfTbqwQxXGoAe1k5BT4ql9pLT2fpgyAA==
+length: 3368
 -->

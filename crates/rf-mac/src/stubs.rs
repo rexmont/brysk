@@ -580,7 +580,7 @@ pub mod bench {
     impl AppKind {
         pub fn name(self) -> &'static str {
             match self {
-                AppKind::Rustyfiles => "Brysk",
+                AppKind::Rustyfiles => "Çanta",
                 AppKind::Explorer => "Finder",
                 AppKind::Files => "Files",
                 AppKind::FilePilot => "FilePilot",
@@ -843,33 +843,6 @@ pub mod fileactions {
         std::fs::copy(path, &dest)?;
         Ok(dest)
     }
-}
-
-pub mod network {
-    use std::path::{Path, PathBuf};
-
-    #[derive(Debug, Clone)]
-    pub struct Share {
-        pub name: String,
-        pub comment: String,
-    }
-
-    /// A server root (`\\nas` on Windows) has no macOS path form: mounted shares are `/Volumes`.
-    pub fn server_root(_path: &Path) -> Option<String> {
-        None
-    }
-
-    pub fn shares(_server: &str) -> std::io::Result<Vec<Share>> {
-        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "browse shares in the Finder"))
-    }
-
-    pub fn network_shortcuts() -> Vec<(String, PathBuf)> {
-        Vec::new()
-    }
-
-    pub fn map_drive_dialog(_owner: isize) {}
-
-    pub fn disconnect_drive_dialog(_owner: isize) {}
 }
 
 pub mod complete {
@@ -1345,7 +1318,7 @@ pub mod nameindex {
 
 pub mod dialog_reg {
     pub const CLASSES: &str = "";
-    pub const DLL_NAME: &str = "brysk_dialog.dylib";
+    pub const DLL_NAME: &str = "chanta_dialog.dylib";
 
     pub fn is_enabled(_classes_root: &str) -> bool {
         false
@@ -1365,7 +1338,7 @@ pub mod dialog_reg {
 }
 
 pub mod default_fm {
-    pub const APP_NAME: &str = "Brysk";
+    pub const APP_NAME: &str = "Chanta";
     pub const CLASSES: &str = "";
 
     /// macOS does not let an app become the Finder; the share of folder-opening goes through

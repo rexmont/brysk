@@ -1,4 +1,4 @@
-//! DirectLook ayarları: kendi dosyası `directlook.toml` (Brysk'ın `settings.toml`'u ile iki
+//! DirectLook ayarları: kendi dosyası `directlook.toml` (Çanta'ın `settings.toml`'u ile iki
 //! süreç birbirinin değişikliğini ezmesin diye ayrı). Her değişiklik diskten taze okunur, üzerine
 //! yazılır, kaydedilir.
 
@@ -88,6 +88,28 @@ pub fn path() -> Option<PathBuf> {
 impl LookSettings {
     pub fn load() -> LookSettings {
         path().map(|p| LookSettings::load_from(&p)).unwrap_or_default()
+    }
+
+    /// [`LookSettings::load`], kept while the file's stamp (modification time and length) is
+    /// unchanged: the settings page reads the file on every drawn frame (including every frame of
+    /// a scroll), and the other process's writes replace the file so the stamp moves.
+    pub fn load_cached() -> LookSettings {
+        type Entry = (PathBuf, Option<(std::time::SystemTime, u64)>, LookSettings);
+        static CACHE: parking_lot::Mutex<Option<Entry>> = parking_lot::Mutex::new(None);
+        let Some(p) = path() else { return LookSettings::default() };
+        let stamp = std::fs::metadata(&p)
+            .ok()
+            .and_then(|m| Some((m.modified().ok()?, m.len())));
+        let mut cache = CACHE.lock();
+        if let Some((cached_path, cached_stamp, settings)) = cache.as_ref()
+            && *cached_path == p
+            && *cached_stamp == stamp
+        {
+            return settings.clone();
+        }
+        let settings = LookSettings::load_from(&p);
+        *cache = Some((p, stamp, settings.clone()));
+        settings
     }
 
     pub fn load_from(p: &Path) -> LookSettings {

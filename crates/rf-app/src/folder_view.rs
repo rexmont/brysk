@@ -226,6 +226,8 @@ struct Marquee {
     start: Point<Pixels>,
     cur: Point<Pixels>,
     base: HashSet<u32>,
+    /// Command/Ctrl held: an item of the band flips instead of being added.
+    toggle: bool,
 }
 
 pub enum FolderEvent {
@@ -236,6 +238,8 @@ pub enum FolderEvent {
     ToOtherPane(rf_win::fileops::Transfer, Vec<PathBuf>),
     /// Dual pane: show a folder in the other pane.
     OpenInOtherPane(Location),
+    /// Dual pane: close the pane this view is in (the split goes back to one pane).
+    ClosePane,
     OpenInNewWindow(Location),
     /// Space / Esc: open or close Quick Look for the focused item.
     QuickLook,
@@ -496,6 +500,10 @@ pub struct FolderView {
     picking: bool,
     /// A recent item of the Home page pressed with the left button, and where: moved far enough, it is dragged out (`drag_paths_out`).
     home_press: Option<(PathBuf, Point<Pixels>)>,
+    /// macOS: a file row pressed with the left button, kept until mouse-up or drag start. Pressing
+    /// Cmd while it is held (Cmd+Tab) promotes it straight to a native drag session.
+    #[cfg(target_os = "macos")]
+    file_press: Option<FileDragPaths>,
     /// Ctrl and the wheel turned so far toward the next size step (a touchpad turns in small pixel steps).
     zoom_acc: f32,
     /// The mouse went down on an item's name (set by the name label, read by the row).
@@ -517,7 +525,7 @@ pub struct FolderView {
     _watch: Option<rf_win::watch::DirWatch>,
     _watch_task: Option<Task<()>>,
     pub renaming: Option<(u32, Entity<gpui_kit::component::input::InputState>)>,
-    recycle: Option<Entity<crate::recycle_view::RecycleView>>,
+    pub(crate) recycle: Option<Entity<crate::recycle_view::RecycleView>>,
     /// The disk usage page of this tab (kept while the tab stays on that folder).
     disk_usage: Option<Entity<crate::disk_usage::DiskUsageView>>,
     /// Git status of the repository containing this folder (if any).
@@ -549,6 +557,9 @@ pub struct FolderView {
     _slow_task: Option<Task<()>>,
     /// Where a left-button press started on a row (for drag-out detection).
     drag_origin: Option<Point<Pixels>>,
+    /// A plain press inside a multi-selection: the row it was on. On release with no drag the
+    /// selection collapses to it (a drag keeps the whole selection, to carry it).
+    pending_collapse: Option<usize>,
     /// Rubber-band selection in list-content coordinates.
     marquee: Option<Marquee>,
     /// Type-to-select buffer and when it was last extended.
@@ -575,8 +586,12 @@ impl FolderView {
             if this.group == GroupBy::Tag {
                 this.refresh_tag_snap(cx);
                 this.rebuild_visible();
-                cx.notify();
             }
+            // a file whose last tag was taken leaves the tag page: its rows are the tag's paths
+            if matches!(this.location(), Location::Tag(_)) {
+                this.load(cx);
+            }
+            cx.notify();
         })
         .detach();
         cx.observe_global::<crate::settings::Settings>(|this, cx| {
@@ -676,6 +691,8 @@ impl FolderView {
             pending_rename: false,
             picking: false,
             home_press: None,
+            #[cfg(target_os = "macos")]
+            file_press: None,
             zoom_acc: 0.0,
             name_hit: false,
             slow_click: None,
@@ -690,6 +707,7 @@ impl FolderView {
             renaming: None,
             _rename_sub: None,
             drag_origin: None,
+            pending_collapse: None,
             marquee: None,
             typeahead: (String::new(), Instant::now()),
             recycle: None,
@@ -874,11 +892,13 @@ impl FolderView {
 
     fn render_col_rows(&mut self, range: std::ops::Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = Palette::for_window(window);
+        let cut = cut_paths();
         let mut out = Vec::with_capacity(range.len());
         for vi in range {
             let Some(&ei) = self.visible.get(vi) else { break };
             let e = &self.entries[ei as usize];
             let selected = self.selected.contains(&ei);
+            let is_cut = !cut.is_empty() && self.path_of(ei).is_some_and(|p| cut.contains(&p));
             let cat = icons::category(e);
             let shell_icon = self.parent_of(ei).map(|d| d.to_path_buf()).and_then(|d| self.images.update(cx, |c, cx| c.icon(&d, e, cx)));
             let is_dir = e.is_dir();
@@ -893,6 +913,7 @@ impl FolderView {
                     .rounded(theme::RADIUS_SM)
                     .text_sm()
                     .relative()
+                    .when(is_cut, |d| d.opacity(0.45))
                     .when(selected, |d| d.bg(p.selection).child(theme::selection_pill(&p)))
                     .when(!selected, |d| d.hover(|s| s.bg(p.hover)))
                     .child(link_marked(
@@ -903,6 +924,7 @@ impl FolderView {
                         px(16.),
                         e.link,
                     ))
+                    .when_some(self.tag_dots(ei, cx), |d, dots| d.child(dots))
                     .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true)).child(crate::rtl::display_text(&e.name)))
                     .when(is_dir && !e.is_package(), |d| d.child(Icon::new(L::ChevronRight).size(px(12.)).text_color(p.text_tertiary)))
                     .on_mouse_down(
@@ -2573,6 +2595,7 @@ impl FolderView {
         let renamed = self.renamed.clone();
         let drop_bg = p.selection;
         let drop_border = p.accent;
+        let cut = cut_paths();
         let mut out = Vec::with_capacity(range.len());
         for row in range {
             let mut r = h_flex().w_full().h(self.grid_row_h()).gap(GRID_GAP).items_start();
@@ -2581,6 +2604,7 @@ impl FolderView {
                 let Some(&ei) = self.visible.get(vi) else { break };
                 let e = &self.entries[ei as usize];
                 let selected = self.selected.contains(&ei);
+                let is_cut = !cut.is_empty() && self.path_of(ei).is_some_and(|p| cut.contains(&p));
                 let cat = icons::category(e);
                 let dim = e.is_hidden() || e.is_cloud_placeholder();
                 // Settings → "Show thumbnails" off: the file type's icon instead of a preview
@@ -2604,6 +2628,7 @@ impl FolderView {
                 };
                 let visual = link_marked(visual, visual_px, e.link);
                 let rename_input = self.renaming.as_ref().filter(|(i, _)| *i == ei).map(|(_, inp)| inp.clone());
+                let dots_tiles = self.tag_dots(ei, cx);
                 let label: AnyElement = match rename_input {
                     // the text stays where the label was: centered, the label's size
                     Some(inp) => div()
@@ -2622,17 +2647,26 @@ impl FolderView {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(gpui_kit::component::input::Input::new(&inp).appearance(false).small().px_1().text_xs().text_center())
                         .into_any_element(),
-                    None => div()
+                    None => h_flex()
                         .w_full()
-                        .text_xs()
-                        .text_center()
-                        .line_clamp(2)
-                        // a name longer than two lines ends in "…": without this the second line holds everything that is left and is
-                        // cut at both ends by the tile ("ding Page HTML Tem"), which reads as a broken name (a user's report)
-                        .text_ellipsis()
-                        .when(dim, |d| d.opacity(0.6))
-                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
-                        .child(crate::rtl::display_text(&row_name(e, show_ext, renamed.as_ref())))
+                        .justify_center()
+                        .items_center()
+                        .gap_1()
+                        .when_some(dots_tiles, |d, dots| d.child(dots))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_xs()
+                                .text_center()
+                                // two lines at most, without line_clamp's reserved second line (it pushed the
+                                // single-line name down, away from the dot beside it)
+                                .max_h(px(28.))
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .when(dim, |d| d.opacity(0.6))
+                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
+                                .child(crate::rtl::display_text(&row_name(e, show_ext, renamed.as_ref()))),
+                        )
                         .into_any_element(),
                 };
                 let facts = (style == GridStyle::Cards).then(|| {
@@ -2644,6 +2678,7 @@ impl FolderView {
                     f
                 });
                 let name_text = crate::rtl::display_text(&row_name(e, show_ext, renamed.as_ref()));
+                let dots = self.tag_dots(ei, cx);
                 let base = match style {
                     GridStyle::Tiles => v_flex().p_1().gap_1().items_center().child(div().size(visual_px + px(4.)).flex().items_center().justify_center().child(visual)).child(label),
                     GridStyle::Cards => h_flex()
@@ -2656,7 +2691,7 @@ impl FolderView {
                                 .flex_1()
                                 .min_w_0()
                                 .gap_0p5()
-                                .child(div().text_sm().font_weight(FontWeight::MEDIUM).whitespace_nowrap().overflow_hidden().text_ellipsis().when(dim, |d| d.opacity(0.6)).on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true)).child(name_text.clone()))
+                                .child(h_flex().min_w_0().gap_1().items_center().when_some(dots, |d, dots| d.child(dots)).child(div().text_sm().font_weight(FontWeight::MEDIUM).whitespace_nowrap().overflow_hidden().text_ellipsis().when(dim, |d| d.opacity(0.6)).on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true)).child(name_text.clone())))
                                 .children(facts.unwrap_or_default().into_iter().map(|t| div().text_xs().text_color(p.text_secondary).whitespace_nowrap().overflow_hidden().text_ellipsis().child(t))),
                         ),
                     GridStyle::List => h_flex()
@@ -2664,7 +2699,7 @@ impl FolderView {
                         .gap_2()
                         .items_center()
                         .child(div().size(visual_px).flex_shrink_0().flex().items_center().justify_center().child(visual))
-                        .child(div().flex_1().min_w_0().text_sm().whitespace_nowrap().overflow_hidden().text_ellipsis().when(dim, |d| d.opacity(0.6)).on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true)).child(name_text.clone())),
+                        .child(h_flex().flex_1().min_w_0().gap_1().items_center().when_some(dots, |d, dots| d.child(dots)).child(div().flex_1().min_w_0().text_sm().whitespace_nowrap().overflow_hidden().text_ellipsis().when(dim, |d| d.opacity(0.6)).on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true)).child(name_text.clone()))),
                 };
                 let renaming_here = self.renaming.as_ref().is_some_and(|(i, _)| *i == ei);
                 let base = if style != GridStyle::Tiles && renaming_here {
@@ -2693,6 +2728,7 @@ impl FolderView {
                     .flex_shrink_0()
                     .h(row_h - px(4.))
                     .rounded(theme::RADIUS)
+                    .when(is_cut, |d| d.opacity(0.45))
                     // tiles: quiet fill + a thin accent outline (a pill would read as a crop)
                     .when(selected, |d| d.bg(p.selection).border_1().border_color(p.selection_border))
                     .when(!selected, |d| d.border_1().border_color(transparent_black()))
@@ -2723,11 +2759,16 @@ impl FolderView {
 
     fn on_row_mouse_down(&mut self, vi: usize, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
+        #[cfg(target_os = "macos")]
+        {
+            self.file_press = None;
+        }
         // before anything changes: was this the only selected item, in a focused, active list?
         let on_name = std::mem::take(&mut self.name_hit);
         let was_renaming = self.renaming.is_some();
         let had_focus = window.is_window_active() && self.focus.is_focused(window);
         let was_only = self.visible.get(vi).is_some_and(|ei| self.selected.len() == 1 && self.selected.contains(ei));
+        self.pending_collapse = None;
         self.slow_click = None;
         if self.renaming.is_some() {
             self.cancel_rename(window, cx);
@@ -2784,8 +2825,20 @@ impl FolderView {
         } else if !self.selected.contains(&ei) {
             self.select_only(vi);
         } else {
-            // Clicking inside an existing multi-selection keeps it (so it can be dragged).
+            // Clicking inside an existing multi-selection keeps it (so it can be dragged), and
+            // on release without a drag it collapses to this item (Finder's behaviour: the user
+            // "releases the mouse and clicks a file, and the selection does not go away").
             self.cursor = Some(vi);
+            if plain {
+                self.pending_collapse = Some(vi);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        if self.renaming.is_none() && !self.picking && matches!(self.location(), Location::Path(_)) {
+            let files = self.file_drag_paths_for(ei);
+            if !files.entries().is_empty() {
+                self.file_press = Some(files);
+            }
         }
         self.drag_origin = Some(ev.position);
         // Explorer: a click on the name of the item that was already the only one selected
@@ -2819,21 +2872,48 @@ impl FolderView {
         .detach();
     }
 
+    /// Up to three tag colour dots for an item, shown before its name in the lists.
+    fn tag_dots(&self, ei: u32, cx: &Context<Self>) -> Option<AnyElement> {
+        let path = self.path_of(ei)?;
+        let store = &cx.global::<crate::tags::Tags>().0;
+        let dots: Vec<AnyElement> = store
+            .tags_of(&path)
+            .iter()
+            .take(3)
+            .filter_map(|id| store.def(*id))
+            .map(|d| div().size(px(7.)).flex_shrink_0().rounded_full().bg(crate::tags::color(d.color)).into_any_element())
+            .collect();
+        (!dots.is_empty()).then(|| h_flex().gap_1().items_center().flex_shrink_0().children(dots).into_any_element())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn file_drag_indices_for(&self, ei: u32) -> Vec<u32> {
+        std::iter::once(ei).chain(self.visible.iter().copied().filter(|&i| i != ei && self.selected.contains(&ei) && self.selected.contains(&i))).collect()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn file_drag_paths_for(&self, ei: u32) -> FileDragPaths {
+        let indices = self.file_drag_indices_for(ei);
+        FileDragPaths::new(indices.iter().filter_map(|&i| Some((self.path_of(i)?, self.entries[i as usize].is_dir()))))
+    }
+
     fn file_drag_source(&self, element: Stateful<Div>, ei: u32, cx: &Context<Self>) -> Stateful<Div> {
         #[cfg(target_os = "macos")]
         {
             if self.renaming.is_some() || self.picking || !matches!(self.location(), Location::Path(_)) {
                 return element;
             }
-            let indices: Vec<u32> = std::iter::once(ei).chain(self.visible.iter().copied().filter(|&i| i != ei && self.selected.contains(&ei) && self.selected.contains(&i))).collect();
-            let files = FileDragPaths::new(indices.iter().filter_map(|&i| Some((self.path_of(i)?, self.entries[i as usize].is_dir()))));
+            let indices = self.file_drag_indices_for(ei);
+            let files = self.file_drag_paths_for(ei);
             let paths = ExternalPaths(files.entries().iter().map(|(p, _)| p.clone()).collect());
             let me = cx.entity().downgrade();
             element
                 .on_drag(paths, move |_, offset, _, cx| {
                     let ghost = me.update(cx, |v, cx| {
                         v.drag_origin = None;
+                        v.pending_collapse = None;
                         v.slow_click = None;
+                        v.file_press = None;
                         let settings = cx.global::<crate::settings::Settings>();
                         let (thumbs, show_ext) = (settings.show_thumbnails, settings.show_extensions);
                         let grid = v.view_mode == ViewMode::Grid;
@@ -2862,6 +2942,32 @@ impl FolderView {
         }
     }
 
+    /// macOS: Cmd is pressed while a file is still held down. Cmd+Tab is about to switch apps,
+    /// and once the app is inactive GPUI will not get the mouse moves needed to promote a drag
+    /// from outside the window, so start the native file drag session now while the mouse-down
+    /// event is still live. Deferred because AppKit drag callbacks can arrive during start.
+    fn on_modifiers_changed(&mut self, ev: &ModifiersChangedEvent, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        {
+            if !ev.modifiers.platform {
+                return;
+            }
+            let Some(files) = self.file_press.take() else {
+                return;
+            };
+            let payload = ExternalDragPayload::Files(files);
+            window.defer(cx, move |window, cx| {
+                if !window.start_external_file_drag(payload, cx) {
+                    log::debug!("file drag: could not start a native drag session on Cmd");
+                }
+            });
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (ev, window, cx);
+        }
+    }
+
     #[cfg(not(target_os = "macos"))]
     fn on_drag_motion(&mut self, ev: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(start) = self.drag_origin else { return };
@@ -2887,8 +2993,12 @@ impl FolderView {
 
     fn begin_marquee(&mut self, ev: &MouseDownEvent) {
         let p = self.content_point(ev.position);
-        let base = if ev.modifiers.control || ev.modifiers.shift { self.selected.clone() } else { HashSet::new() };
-        self.marquee = Some(Marquee { start: p, cur: p, base });
+        // Command (macOS) adds the band's items to what was selected, like Ctrl elsewhere and Shift
+        let cmd = if cfg!(target_os = "macos") { ev.modifiers.platform } else { ev.modifiers.control };
+        let keep = ev.modifiers.control || ev.modifiers.shift || cmd;
+        let base = if keep { self.selected.clone() } else { HashSet::new() };
+        // Command alone flips (so a second band over selected items takes them out again); Shift only adds
+        self.marquee = Some(Marquee { start: p, cur: p, base, toggle: cmd && !ev.modifiers.shift });
     }
 
     fn update_marquee(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
@@ -2898,6 +3008,16 @@ impl FolderView {
         let (x0, x1) = (f32::from(m.start.x.min(cur.x)), f32::from(m.start.x.max(cur.x)));
         let (y0, y1) = (f32::from(m.start.y.min(cur.y)), f32::from(m.start.y.max(cur.y)));
         let mut sel = m.base.clone();
+        let base = m.base.clone();
+        let toggle = m.toggle;
+        // Command: an item already selected before the band started is taken out, the others added
+        let put = move |sel: &mut HashSet<u32>, ei: u32| {
+            if toggle && base.contains(&ei) {
+                sel.remove(&ei);
+            } else {
+                sel.insert(ei);
+            }
+        };
         let n = self.visible.len();
         if n > 0 && (y1 - y0 > 2.0 || x1 - x0 > 2.0) {
             match self.view_mode {
@@ -2918,7 +3038,7 @@ impl FolderView {
                                 r
                             };
                             if let Some(&ei) = self.visible.get(vi) {
-                                sel.insert(ei);
+                                put(&mut sel, ei);
                             }
                         }
                     }
@@ -2938,7 +3058,7 @@ impl FolderView {
                             for c in c0..=c1 {
                                 let vi = r * cols + c;
                                 if vi < n {
-                                    sel.insert(self.visible[vi]);
+                                    put(&mut sel, self.visible[vi]);
                                 }
                             }
                         }
@@ -3026,12 +3146,11 @@ impl FolderView {
         self.typeahead.0.push_str(&rf_core::entry::fold_case(ch));
         self.typeahead.1 = now;
         let needle = self.typeahead.0.clone();
-        // Repeating one letter cycles through matches; otherwise search from the cursor.
-        let single_repeat = needle.chars().count() > 1 && needle.chars().all(|c| Some(c) == needle.chars().next());
-        let needle = if single_repeat { needle.chars().next().unwrap().to_string() } else { needle };
+        // Keep extending the typed text, even when it repeats one letter: "sssss" is a
+        // prefix like any other, not a request to cycle through the names that start with "s".
         let n = self.visible.len();
         let start = match self.cursor {
-            Some(c) if fresh || single_repeat => c + 1,
+            Some(c) if fresh => c + 1,
             Some(c) => c,
             None => 0,
         };
@@ -3441,6 +3560,17 @@ impl FolderView {
         }
         let Some(path) = self.path_of(ei) else { return };
         let e = &self.entries[ei as usize];
+        // Double click (or Enter) on a picture opens our own gallery viewer, not the system app:
+        // the same DirectLook window Space uses, with the folder's pictures under it.
+        if !self.picking
+            && !e.is_dir()
+            && cx.global::<crate::settings::Settings>().directlook_enabled
+            && crate::look::viewers::image::EXTENSIONS.contains(&crate::look::viewer::Probe::ext_of(&path).as_str())
+        {
+            crate::look::ipc::send(crate::look::ipc::Msg::Show(path, crate::look::ShowOpts::default()), true);
+            log::info!("open image in DirectLook: {}", self.entries[ei as usize].name);
+            return;
+        }
         // A macOS package is one item: an application is launched (LaunchServices), any other
         // package opens in its application. Its insides are reached with "Show Package Contents".
         let package = e.is_package();
@@ -3862,6 +3992,7 @@ impl FolderView {
         let (col_tags, col_git, col_sync) = (vis.tags, vis.git, vis.sync);
         // columns for Windows properties: None (and nothing else below runs) when the user has added none
         let prop_ctx = self.props_row_ctx(cx);
+        let cut = cut_paths();
         let mut shown: Option<(usize, usize)> = None;
         let mut out = Vec::with_capacity(range.len());
         for r in range {
@@ -3927,6 +4058,8 @@ impl FolderView {
             let is_cursor = self.cursor == Some(vi);
             let cat = icons::category(e);
             let dim = e.is_hidden() || e.is_cloud_placeholder();
+            // cut items show faded (as Explorer does), copies stay at full opacity
+            let is_cut = !cut.is_empty() && self.path_of(ei).is_some_and(|p| cut.contains(&p));
             let name: SharedString = crate::rtl::display_text(&row_name(e, show_ext, renamed.as_ref())).into();
             let shell_icon = self
                 .parent_of(ei)
@@ -4053,6 +4186,7 @@ impl FolderView {
                 })
             };
             let rename_input = self.renaming.as_ref().filter(|(i, _)| *i == ei).map(|(_, inp)| inp.clone());
+            let dots = self.tag_dots(ei, cx);
             let name_el: AnyElement = match rename_input {
                 // the box grows to the left (border + padding) so the text keeps its place
                 Some(inp) => div()
@@ -4072,15 +4206,16 @@ impl FolderView {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(gpui_kit::component::input::Input::new(&inp).appearance(false).small().px_0())
                     .into_any_element(),
-                None => div()
+                None => h_flex()
                     .min_w_0()
                     .flex_shrink(1.)
+                    .gap_1()
+                    .items_center()
                     .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
                     .when(dim, |d| d.opacity(0.6))
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
-                    .child(name)
+                    .when_some(dots, |d, dots| d.child(dots))
+                    .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(name))
                     .into_any_element(),
             };
             let row = h_flex()
@@ -4093,6 +4228,7 @@ impl FolderView {
                 .items_center()
                 .text_sm()
                 .relative()
+                .when(is_cut, |d| d.opacity(0.45))
                 .when(selected, |d| d.bg(p.selection).child(theme::selection_pill_joined(&p, sel_above, sel_below)))
                 .when(!selected, |d| d.hover(|s| s.bg(p.hover)))
                 .when(is_cursor && selected && self.selected.len() > 1, |d| {
@@ -4350,6 +4486,10 @@ impl FolderView {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                            #[cfg(target_os = "macos")]
+                            {
+                                this.file_press = None;
+                            }
                             window.focus(&this.focus, cx);
                             // Settings → "Double-click an empty area to go up": when both clicks were made on the empty area of
                             // this listing (a double click that opened this folder does not also leave it)
@@ -4360,7 +4500,8 @@ impl FolderView {
                                 this.up(cx);
                                 return;
                             }
-                            if !(ev.modifiers.control || ev.modifiers.shift) && !this.selected.is_empty() {
+                            let keep = ev.modifiers.control || ev.modifiers.shift || (cfg!(target_os = "macos") && ev.modifiers.platform);
+                            if !keep && !this.selected.is_empty() {
                                 this.selected.clear();
                                 cx.notify();
                             }
@@ -4377,6 +4518,13 @@ impl FolderView {
                         }),
                     )
                     .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
+                        #[cfg(target_os = "macos")]
+                        {
+                            let _ = window;
+                            if ev.pressed_button != Some(MouseButton::Left) {
+                                this.file_press = None;
+                            }
+                        }
                         if this.marquee.is_some() {
                             if ev.pressed_button == Some(MouseButton::Left) {
                                 this.update_marquee(ev.position, cx);
@@ -4388,12 +4536,21 @@ impl FolderView {
                         }
                         #[cfg(not(target_os = "macos"))]
                         this.on_drag_motion(ev, window, cx);
-                        #[cfg(target_os = "macos")]
-                        let _ = window;
                     }))
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                            #[cfg(target_os = "macos")]
+                            {
+                                this.file_press = None;
+                            }
+                            // a press inside a multi-selection that was no drag: one item stays
+                            if let Some(vi) = this.pending_collapse.take()
+                                && this.drag_origin.is_some()
+                                && this.marquee.is_none()
+                            {
+                                this.select_only(vi);
+                            }
                             this.drag_origin = None;
                             if this.marquee.take().is_some() {
                                 cx.notify();
@@ -4465,6 +4622,7 @@ impl FolderView {
         let places = self.places.read(cx);
         let pinned = places.pinned.clone();
         let drives = places.drives.clone();
+        let mounting = places.mounting.clone();
         let devices = places.devices.clone();
         let network = places.network.clone();
         let (hidden, cleared) = {
@@ -4510,29 +4668,47 @@ impl FolderView {
         for (i, d) in drives.into_iter().enumerate() {
             let root = d.root.clone();
             let usage_root = d.root.clone();
+            // a removable disk or a CD can be ejected from here, as in the sidebar
+            let ejectable = cfg!(target_os = "macos")
+                && matches!(&d.kind, rf_win::drives::DriveKind::Removable | rf_win::drives::DriveKind::Optical);
+            let eject_root = d.root.clone();
+            // an NTFS volume macOS mounted read-only can be mounted for writing from here too
+            #[cfg(target_os = "macos")]
+            let ntfs = d.fs.eq_ignore_ascii_case("ntfs") && rf_win::drives::mounted_read_only(&d.root);
+            #[cfg(not(target_os = "macos"))]
+            let ntfs = false;
+            let mounting_here = places::mounting_at(&mounting, &d.root);
+            let mount_root = d.root.clone();
+            let places_entity = self.places.clone();
             let frac = d.used_fraction();
-            let bar_color = if frac > 0.9 { p.danger } else { p.accent };
+            let drive_icon = if mounting_here { L::LoaderCircle } else { places::drive_icon(&d) };
+            let icon: AnyElement = if mounting_here {
+                div()
+                    .child(Icon::new(drive_icon).size(px(28.)).text_color(p.text_secondary))
+                    .with_animation(("drive-mount", i), Animation::new(std::time::Duration::from_millis(1200)).repeat(), |el, t| {
+                        let t = (t * 3.).fract();
+                        el.opacity(0.35 + 0.65 * (1. - (2. * t - 1.).abs()))
+                    })
+                    .into_any_element()
+            } else {
+                Icon::new(drive_icon).size(px(28.)).text_color(p.text_secondary).into_any_element()
+            };
             drive_grid = drive_grid.child(
                 card(("drive", i).into())
                     .child(
                         h_flex()
                             .gap_3()
                             .items_center()
-                            .child(Icon::new(places::drive_icon(&d)).size(px(28.)).text_color(p.text_secondary))
+                            .child(icon)
                             .child(
                                 v_flex()
                                     .flex_1()
                                     .gap_1()
                                     .child(div().text_sm().child(crate::places::drive_name(&d)))
-                                    .child(
-                                        div()
-                                            .h(px(6.))
-                                            .w_full()
-                                            .rounded_full()
-                                            .bg(p.pressed)
-                                            .child(div().h_full().rounded_full().bg(bar_color).w(relative(frac))),
-                                    )
-                                    .child(div().text_xs().text_color(p.text_secondary).child(if d.total > 0 {
+                                    .child(crate::theme::volume_bar(p, frac))
+                                    .child(div().text_xs().text_color(p.text_secondary).child(if mounting_here {
+                                        t!("NTFS bağlanıyor…").to_string()
+                                    } else if d.total > 0 {
                                         format!("{} {} / {}", format::size(d.free), t!("boş"), format::size(d.total))
                                     } else {
                                         String::new()
@@ -4556,7 +4732,37 @@ impl FolderView {
                                     .child(Icon::new(L::ChartPie).size(px(16.)).text_color(p.text_secondary)),
                             ),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| this.navigate(Location::Path(root.clone()), cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| this.navigate(Location::Path(root.clone()), cx)))
+                    .when(ejectable || ntfs, |card| {
+                        card.on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |_, _: &MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                use crate::fluent_menu::{Item, Menu, MenuIcon};
+                                let mut items = Vec::new();
+                                if ntfs {
+                                    let places = places_entity.clone();
+                                    let root = mount_root.clone();
+                                    let item = Item::action(t!("NTFS: yazma için bağla"), MenuIcon::Lucide(L::HardDrive), move |_, cx| {
+                                        let root = root.clone();
+                                        places.update(cx, |p, cx| p.remount_ntfs(root, cx));
+                                    });
+                                    items.push(if mounting_here { item.hint(t!("NTFS bağlanıyor…")) } else { item });
+                                }
+                                if ejectable {
+                                    let root = eject_root.clone();
+                                    items.push(Item::action(t!("Diski çıkar"), MenuIcon::Lucide(L::LogOut), move |_, cx| {
+                                        let root = root.clone();
+                                        crate::status_center::start(cx, t!("Diski çıkar").into(), move |_| {
+                                            rf_win::drives::eject(&root)?;
+                                            Ok(true)
+                                        });
+                                    }));
+                                }
+                                crate::fluent_menu::show(Menu { quick: Vec::new(), items }, window.mouse_position(), window, cx);
+                            }),
+                        )
+                    }),
             );
         }
 
@@ -4591,9 +4797,28 @@ impl FolderView {
                             .child(div().flex_1().min_w_0().text_sm().overflow_hidden().text_ellipsis().whitespace_nowrap().child(crate::i18n::td(&name))),
                     )
                     .child(div().text_xs().text_color(p.text_secondary).child(crate::i18n::items(count)))
-                    .on_click(cx.listener(move |this, _, _, cx| this.navigate(Location::Tag(id), cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| this.navigate(Location::Tag(id), cx)))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |_this, _: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            let me = cx.entity().downgrade();
+                            let open = std::rc::Rc::new(move |_w: &mut Window, cx: &mut App| {
+                                let _ = me.update(cx, |v, cx| v.navigate(Location::Tag(id), cx));
+                            }) as crate::fluent_menu::Run;
+                            crate::tags::menu(Some(id), window.mouse_position(), window, cx, Some(open));
+                        }),
+                    ),
             );
         }
+        // the section title is the Dashboard's "tags" header: right-click it to make a tag
+        let tag_section = section(t!("Etiketler")).on_mouse_down(
+            MouseButton::Right,
+            cx.listener(|_, _: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                crate::tags::menu(None, window.mouse_position(), window, cx, None);
+            }),
+        );
 
         let mut network_grid = div().grid().grid_cols(tile_cols(avail, 240., 340., 12.)).gap_3();
         let has_network = !network.is_empty() && shown("network");
@@ -4724,7 +4949,7 @@ impl FolderView {
                     .when(shown("drives"), |d| d.child(section(if cfg!(target_os = "macos") { t!("Birimler") } else { t!("Sürücüler") })).child(drive_grid))
                     .when(has_devices, |d| d.child(div().h_2()).child(section(t!("Cihazlar"))).child(device_grid))
                     .when(has_network, |d| d.child(div().h_2()).child(section(t!("Ağ konumları"))).child(network_grid))
-                    .when(has_tags, |d| d.child(div().h_2()).child(section(t!("Etiketler"))).child(tag_grid))
+                    .when(has_tags, |d| d.child(div().h_2()).child(tag_section).child(tag_grid))
                     .when(has_recent, |d| {
                         d.child(div().h_2())
                             .child(
@@ -4892,6 +5117,20 @@ fn shown_name(e: &Entry, show_ext: bool) -> String {
 }
 
 /// A folder's watcher could not be started: said in the log, on the thread that tried (never the interface's: this asks the disk).
+/// Whether new items can be made in `dir`: its volume is mounted read/write (macOS mounts NTFS
+/// read-only) and the folder lets us write.
+pub(crate) fn writable_dir(dir: &std::path::Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        !rf_win::drives::read_only(dir)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = dir;
+        true
+    }
+}
+
 /// A place that is no folder has nothing to watch and nothing to warn about, it is shown with its error. One way to get there is
 /// an argument another program started us with that is no path at all (in a user's log: "Exportación rápida: C:\Users\User\"),
 /// which is shown here once Explorer has handed it back (see `run`).
@@ -4916,6 +5155,11 @@ fn shown_new_name(name: &str, is_dir: bool, package: bool, show_ext: bool) -> St
 }
 
 /// The name a row shows: the entry's own, or the name it is getting while its rename is under way (`FolderView::renamed`).
+/// Paths on the clipboard as a cut (to show them faded, Explorer style).
+fn cut_paths() -> HashSet<PathBuf> {
+    rf_win::clipboard::cut_files().into_iter().collect()
+}
+
 fn row_name(e: &Entry, show_ext: bool, renamed: Option<&(Arc<str>, Arc<str>)>) -> String {
     match renamed {
         Some((old, new)) if *e.name == **old => shown_new_name(new, e.is_dir(), e.is_package(), show_ext),
@@ -5151,7 +5395,7 @@ pub(crate) fn open_in_background(path: PathBuf, cx: &mut App) {
         // FTP: download to a temp copy, then open that
         let path = if rf_win::ftp::is_ftp(&path) {
             let name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
-            let dir = std::env::temp_dir().join("Brysk-ftp");
+            let dir = std::env::temp_dir().join("Chanta-ftp");
             let _ = std::fs::create_dir_all(&dir);
             let local = dir.join(name);
             if let Err(e) = rf_win::ftp::download(&path.to_string_lossy(), &local) {
@@ -5171,6 +5415,12 @@ pub(crate) fn open_in_background(path: PathBuf, cx: &mut App) {
 
 impl Render for FolderView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(target_os = "macos")]
+        if !window.is_window_active() {
+            // A press that lost the window without a drag or mouse-up must not linger into the
+            // next Cmd press.
+            self.file_press = None;
+        }
         if std::mem::take(&mut self.pending_rename) {
             // Create the editor now, but focus it on the next frame: a focus target that is not
             // part of the frame being drawn gets dropped by GPUI.
@@ -5229,6 +5479,7 @@ impl Render for FolderView {
             .id("folder-view")
             .key_context(FOLDER_CTX)
             .track_focus(&self.focus)
+            .on_modifiers_changed(cx.listener(Self::on_modifiers_changed))
             .size_full()
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.move_cursor(this.row_step(), false, cx)))
             .on_action(cx.listener(|this, _: &SelectPrev, _, cx| this.move_cursor(-this.row_step(), false, cx)))
@@ -5306,7 +5557,7 @@ impl Render for FolderView {
                 }
             }))
             .on_action(cx.listener(|this, _: &Properties, _, cx| this.properties(cx)))
-            .on_action(cx.listener(|this, _: &OpenWith, _, _| this.open_with()))
+            .on_action(cx.listener(|this, _: &OpenWith, _, cx| this.open_with(cx)))
             .on_action(cx.listener(|this, _: &CopyItems, window, cx| this.copy_to_clipboard(rf_win::fileops::Transfer::Copy, window, cx)))
             .on_action(cx.listener(|this, _: &CutItems, window, cx| this.copy_to_clipboard(rf_win::fileops::Transfer::Move, window, cx)))
             .on_action(cx.listener(|this, _: &PasteItems, window, cx| this.paste(window, cx)))

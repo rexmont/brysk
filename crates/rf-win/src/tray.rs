@@ -44,6 +44,9 @@ pub struct Labels {
     /// Empty: no such item.
     pub settings: String,
     pub quit: String,
+    /// The folder tree of the macOS menu bar item (unused here).
+    pub desktop: String,
+    pub open_folder: String,
 }
 
 enum Cmd {

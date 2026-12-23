@@ -108,6 +108,12 @@ impl LookManager {
             Self::pin_current(cx);
         } else if Self::with_active(cx, |v, w, cx| {
             v.set_path(path.clone(), w, cx);
+            // An image always opens at the 80 % default: a window left small by an earlier file
+            // must not decide the size of this one.
+            if viewers::image::EXTENSIONS.contains(&viewer::Probe::ext_of(&path).as_str()) {
+                let work = rect(rf_win::look::win::work_area_at_cursor());
+                w.resize(gpui_kit::size(px(work.w * 0.8), px(work.h * 0.8)));
+            }
             let wanted = opts.topmost || cx.global::<LookSettings>().look_topmost;
             v.set_topmost(wanted, cx);
             // macOS: it may be a preview window from an earlier Space press, left behind the
@@ -137,7 +143,10 @@ impl LookManager {
         let slow = cfg!(target_os = "macos") || rf_win::drives::slow_to_read(&path);
         let (viewer, prepared): (Box<dyn viewer::Viewer>, _) =
             if slow { (Box::new(window::Opening), window::Opening::prepared(&path)) } else { window::prepare_viewer(&path, cx) };
-        let size = geometry::fit(prepared.preferred, work, prepared.fit_ratio);
+        // A picture opens at 80 % of the screen: the window is made before the viewer is
+        // prepared on macOS (`Opening` above), so the extension decides, not `Prepared`.
+        let image = viewers::image::EXTENSIONS.contains(&viewer::Probe::ext_of(&path).as_str());
+        let size = if image { (work.w * 0.8, work.h * 0.8) } else { geometry::fit(prepared.preferred, work, prepared.fit_ratio) };
         let r = geometry::first_rect(size, work);
         let topmost = opts.topmost || s.look_topmost;
         // imlecin monitörü: GPUI koordinatları o monitörün ölçeğiyle çevirsin (çok monitörlü, farklı DPI)
@@ -169,7 +178,7 @@ impl LookManager {
         }) {
             Ok(h) => {
                 // The preview belongs to the separate DirectLook app: ordering its window front
-                // makes it appear above Brysk even when DirectLook is not the active app. The
+                // makes it appear above Çanta even when DirectLook is not the active app. The
                 // keyboard is not taken (unless "focus on open" is on), so arrow keys keep
                 // stepping the selection in the file list.
                 #[cfg(target_os = "macos")]

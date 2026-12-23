@@ -12,7 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::assets::IconName as L;
-use gpui_kit::component::{Icon, TitleBar, h_flex, v_flex};
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::{Icon, Sizable as _, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rf_core::{Entry, EntryKind, format};
@@ -76,6 +77,8 @@ struct Item {
     owner: String,
     group: String,
     tags: Vec<(String, u8)>,
+    /// Pixel size, for an image file whose header could be read.
+    dims: Option<(u32, u32)>,
 }
 
 /// The selection's facts, both totals and the fields every item agrees on.
@@ -123,6 +126,9 @@ struct Agg {
     locked_all: bool,
     /// Finder tags every item has (an empty list is "none in common").
     tags: Option<Vec<(String, u8)>>,
+    /// Pixel size of the first item, and whether every item agrees on it.
+    first_dims: Option<(u32, u32)>,
+    same_dims: bool,
     errors: Vec<String>,
     stat_done: bool,
     sizes_done: bool,
@@ -169,6 +175,8 @@ impl Default for Agg {
             locked_any: false,
             locked_all: false,
             tags: Some(Vec::new()),
+            first_dims: None,
+            same_dims: true,
             errors: Vec::new(),
             stat_done: false,
             sizes_done: false,
@@ -196,6 +204,7 @@ impl Agg {
             self.locked_any = item.locked;
             self.locked_all = item.locked;
             self.tags = Some(item.tags.clone());
+            self.first_dims = item.dims;
         } else {
             self.same_parent &= self.parent == path.parent().map(Path::to_path_buf);
             self.same_kind &= self.first_is_dir == item.is_dir;
@@ -213,6 +222,7 @@ impl Agg {
             self.readonly_all &= item.readonly;
             self.locked_any |= item.locked;
             self.locked_all &= item.locked;
+            self.same_dims &= self.first_dims == item.dims;
             if let Some(tags) = &mut self.tags {
                 tags.retain(|tag| item.tags.iter().any(|other| other == tag));
             }
@@ -278,6 +288,12 @@ impl Agg {
             s.push_str(&format!(" ({} {})", group(self.total_bytes()), t!("bayt")));
         }
         s
+    }
+
+    /// "1200 × 800 px" when every selected item is the same readable image.
+    fn dims_text(&self) -> Option<String> {
+        let (w, h) = self.first_dims.filter(|_| self.count > 0 && self.same_dims)?;
+        Some(format!("{w} × {h} px"))
     }
 
     fn on_disk_text(&self) -> String {
@@ -432,6 +448,11 @@ fn read_item(path: &Path, users: &mut HashMap<u32, String>, groups: &mut HashMap
         group,
         // Finder's tags live in an extended attribute: the nearest macOS has to a tag column.
         tags: rf_win::tags::read(path),
+        dims: if m.is_file() {
+            image::ImageFormat::from_path(path).ok().and_then(|_| image::image_dimensions(path).ok())
+        } else {
+            None
+        },
     })
 }
 
@@ -565,10 +586,22 @@ pub struct GetInfo {
     agg: Agg,
     cancel: Arc<AtomicBool>,
     focus: FocusHandle,
+    /// Which page the window shows: the facts, or the permissions editor.
+    tab: Tab,
+    /// The octal permission field of the Permissions tab.
+    octal: Entity<InputState>,
+    /// What the last permission change did (text, is_error).
+    perm_status: Option<(String, bool)>,
     /// A thumbnail that arrives after the first frame redraws the header.
     _images: Subscription,
     /// A tag given or taken in another window redraws the tag row.
     _tags: Subscription,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Info,
+    Permissions,
 }
 
 impl Drop for GetInfo {
@@ -581,12 +614,16 @@ impl GetInfo {
     fn new(paths: Vec<PathBuf>, images: Entity<ImageCache>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let _images = cx.observe(&images, |_, _, cx| cx.notify());
         let _tags = cx.observe_global::<crate::tags::Tags>(|_, cx| cx.notify());
+        let octal = cx.new(|cx| InputState::new(window, cx).placeholder("755"));
         let mut v = Self {
             paths,
             images,
             agg: Agg::default(),
             cancel: Arc::new(AtomicBool::new(false)),
             focus: cx.focus_handle(),
+            tab: Tab::Info,
+            octal,
+            perm_status: None,
             _images,
             _tags,
         };
@@ -713,7 +750,7 @@ impl GetInfo {
         (common, same)
     }
 
-    fn rows(&self, p: &Palette, cx: &App) -> Vec<AnyElement> {
+    fn rows(&mut self, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let a = &self.agg;
         if a.count == 0 {
             let text = if !a.stat_done {
@@ -735,6 +772,9 @@ impl GetInfo {
         if a.dirs > 0 {
             rows.push(row(p, t!("İçerik"), a.contents_text()));
         }
+        if let Some(dims) = a.dims_text() {
+            rows.push(row(p, t!("Boyutlar"), dims));
+        }
         rows.push(row(p, t!("Oluşturulma"), date_text(a.first_created, a.same_created)));
         rows.push(row(p, t!("Değiştirilme"), date_text(a.first_modified, a.same_modified)));
         rows.push(row(p, t!("Erişim"), date_text(a.first_accessed, a.same_accessed)));
@@ -753,7 +793,132 @@ impl GetInfo {
         }
 
         let (tags, same_tags) = self.tags(cx);
-        vec![card(p, rows), card(p, owner), card(p, vec![tags_row(p, &tags, same_tags)])]
+        let me = cx.entity().downgrade();
+        vec![card(p, rows), card(p, owner), card(p, vec![tags_row(p, &tags, same_tags, &self.paths, me)])]
+    }
+
+    /// Takes one tag off every selected item: from the app's store when it knows the name,
+    /// otherwise from the Finder attribute itself.
+    fn remove_tag(&mut self, name: &str, paths: &[PathBuf], cx: &mut Context<Self>) {
+        let id = cx.global::<crate::tags::Tags>().0.defs.iter().find(|d| d.name.eq_ignore_ascii_case(name)).map(|d| d.id);
+        match id {
+            Some(id) => crate::tags::update(cx, |t| t.toggle(paths, id)),
+            None => {
+                for path in paths {
+                    let mut tags = rf_win::tags::read(path);
+                    tags.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
+                    let _ = rf_win::tags::write(path, &tags);
+                }
+            }
+        }
+        self.load(cx);
+    }
+
+    fn tab_bar(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let tab = |id: &'static str, label: &'static str, mine: Tab, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .px_3()
+                .py_1()
+                .rounded(theme::RADIUS_SM)
+                .text_sm()
+                .cursor_pointer()
+                .when(self.tab == mine, |d| d.bg(p.selection).text_color(p.text))
+                .when(self.tab != mine, |d| d.text_color(p.text_secondary).hover(|s| s.bg(p.hover)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.tab = mine;
+                    cx.notify();
+                }))
+                .child(label)
+        };
+        h_flex()
+            .gap_1()
+            .child(tab("get-info-tab-info", t!("Bilgi"), Tab::Info, cx))
+            .child(tab("get-info-tab-perm", t!("İzinler"), Tab::Permissions, cx))
+            .into_any_element()
+    }
+
+    /// The Permissions page: the owner and group, the rwx boxes (a click changes that bit at
+    /// once) and an octal field for a whole mode.
+    fn permission_rows(&mut self, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (mode, same) = (self.agg.first_mode, self.agg.same_mode);
+        let current = if same { mode } else { 0o644 };
+        let mut rows = vec![card(
+            p,
+            vec![
+                row(p, t!("Sahip"), self.agg.owner_text()),
+                row(p, t!("Grup"), self.agg.group_text()),
+                note(
+                    &if self.paths.len() == 1 { t!("Sahibi değiştirmek yönetici izni ister.").to_string() } else { t!("Seçili öğelerin hepsine uygulanır.").to_string() },
+                    p.text_secondary,
+                ),
+            ],
+        )];
+        let mut matrix = v_flex().py_1().gap_2();
+        for (who, shift) in [(t!("Sahip"), 6u32), (t!("Grup"), 3), (t!("Diğer"), 0)] {
+            let mut r = h_flex().gap_3().items_center().child(div().w(px(90.)).flex_shrink_0().text_sm().child(who));
+            for (bit, letter) in [(4u32, "R"), (2, "W"), (1, "X")] {
+                let mask = bit << shift;
+                let on = current & mask != 0;
+                let base = current;
+                r = r.child(
+                    h_flex()
+                        .id(("perm-box", (shift * 10 + bit) as usize))
+                        .gap_1()
+                        .items_center()
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.apply_mode(if on { base & !mask } else { base | mask }, cx);
+                        }))
+                        .child(Icon::new(if on { L::CircleCheck } else { L::Circle }).size(px(15.)).text_color(if on { p.accent } else { p.text_secondary }))
+                        .child(div().text_sm().child(letter)),
+                );
+            }
+            matrix = matrix.child(r);
+        }
+        let apply = {
+            let field = self.octal.clone();
+            let me = cx.entity().downgrade();
+            button(p, "perm-apply", t!("Uygula"), true, move |_, _, cx| {
+                let text = field.read(cx).value().trim().to_string();
+                if let Ok(mode) = u32::from_str_radix(&text, 8) {
+                    let _ = me.update(cx, |this, cx| this.apply_mode(mode, cx));
+                }
+            })
+        };
+        let octal_row = h_flex()
+            .py_1()
+            .gap_2()
+            .items_center()
+            .child(div().w(px(90.)).flex_shrink_0().text_color(p.text_secondary).text_sm().child(t!("İzinler")))
+            .child(div().w(px(110.)).child(Input::new(&self.octal).appearance(false).small()))
+            .child(apply);
+        rows.push(card(p, vec![matrix.into_any_element(), octal_row.into_any_element()]));
+        if let Some((text, error)) = &self.perm_status {
+            rows.push(note(text, if *error { p.danger } else { p.text_secondary }));
+        }
+        rows
+    }
+
+    /// chmods every selected item; the window says what happened.
+    fn apply_mode(&mut self, mode: u32, cx: &mut Context<Self>) {
+        use std::os::unix::fs::PermissionsExt;
+        let mut err: Option<String> = None;
+        for path in &self.paths {
+            if let Err(e) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)) {
+                err = Some(format!("{}: {e}", file_name(path)));
+                break;
+            }
+        }
+        match err {
+            Some(e) => self.perm_status = Some((e, true)),
+            None => {
+                self.agg.first_mode = mode;
+                self.agg.same_mode = true;
+                self.perm_status = Some((t!("Tamam").to_string(), false));
+            }
+        }
+        cx.notify();
     }
 
     fn error_note(&self) -> Option<String> {
@@ -817,7 +982,11 @@ impl Render for GetInfo {
                                     .child(div().text_sm().text_color(p.text_secondary).child(self.header_subtitle())),
                             ),
                     )
-                    .children(self.rows(&p, cx))
+                    .child(self.tab_bar(&p, cx))
+                    .children(match self.tab {
+                        Tab::Info => self.rows(&p, cx),
+                        Tab::Permissions => self.permission_rows(&p, cx),
+                    })
                     .children(self.error_note().map(|e| note(&e, p.danger))),
             )
             .child(
@@ -908,11 +1077,11 @@ fn note(text: &str, color: Hsla) -> AnyElement {
     div().text_xs().text_color(color).child(text.to_string()).into_any_element()
 }
 
-fn tags_row(p: &Palette, tags: &[(String, u32)], same: bool) -> AnyElement {
+fn tags_row(p: &Palette, tags: &[(String, u32)], same: bool, paths: &[PathBuf], me: WeakEntity<GetInfo>) -> AnyElement {
     let mut chips: Vec<AnyElement> = Vec::new();
     if !tags.is_empty() {
         for (name, color) in tags {
-            chips.push(tag_chip(p, name, *color));
+            chips.push(tag_chip(p, name, *color, paths.to_vec(), me.clone()));
         }
     } else {
         // Every item has the same (empty) set; anything else has no tag in common.
@@ -930,7 +1099,8 @@ fn tags_row(p: &Palette, tags: &[(String, u32)], same: bool) -> AnyElement {
         .into_any_element()
 }
 
-fn tag_chip(p: &Palette, name: &str, color: u32) -> AnyElement {
+fn tag_chip(p: &Palette, name: &str, color: u32, paths: Vec<PathBuf>, me: WeakEntity<GetInfo>) -> AnyElement {
+    let tag = name.to_string();
     h_flex()
         .gap_1p5()
         .items_center()
@@ -943,6 +1113,21 @@ fn tag_chip(p: &Palette, name: &str, color: u32) -> AnyElement {
         .text_xs()
         .child(div().size(px(8.)).rounded_full().bg(crate::tags::color(color)))
         .child(name.to_string())
+        // takes this tag off the item without opening Settings
+        .child(
+            div()
+                .id(ElementId::Name(SharedString::from(format!("tag-x-{name}"))))
+                .flex_shrink_0()
+                .rounded_full()
+                .p(px(2.))
+                .cursor_pointer()
+                .hover(|s| s.bg(p.pressed))
+                .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Kaldır")).build(w, cx))
+                .on_click(move |_, _, cx| {
+                    let _ = me.update(cx, |v, cx| v.remove_tag(&tag, &paths, cx));
+                })
+                .child(Icon::new(L::X).size(px(10.)).text_color(p.text_secondary)),
+        )
         .into_any_element()
 }
 

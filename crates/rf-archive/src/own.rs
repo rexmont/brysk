@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use anyhow::{Context, Result};
 
-use super::{Cancelled, ExtractStats, PasswordError, Progress, names, sanitize, timeconv};
+use super::{Cancelled, ExtractionError, ExtractionPolicy, ExtractStats, LimitTracker, PasswordError, Progress, names, sanitize, timeconv};
 
 /// rarchive's password answers as [`PasswordError`]; anything else as a message for the user.
 pub(crate) fn map_err(e: rarchive::Error) -> anyhow::Error {
@@ -85,6 +85,7 @@ struct Shared<'a> {
     current: Mutex<String>,
     /// The first error a writer hit (its own: disk full, cancelled, …).
     error: Mutex<Option<anyhow::Error>>,
+    limits: Mutex<LimitTracker>,
 }
 
 /// One extraction thread's output: writes its members straight to their final files.
@@ -98,6 +99,7 @@ struct OpenFile {
     target: PathBuf,
     mtime: Option<std::time::SystemTime>,
     written: u64,
+    name: String,
 }
 
 impl DiskSink<'_> {
@@ -220,14 +222,29 @@ impl rarchive::Sink for DiskSink<'_> {
         if target != wanted {
             self.sh.stats.lock().unwrap().renamed += 1;
         }
-        *self.sh.current.lock().unwrap() = name;
-        self.open = Some(OpenFile { w: BufWriter::with_capacity(1 << 20, file), target, mtime: mtime(e), written: 0 });
+        // enforce per-entry/total limits at begin
+        {
+            let mut lim = self.sh.limits.lock().unwrap();
+            if let Err(e) = lim.check_timeout().and_then(|_| lim.begin_entry(Some(e.size), &name)) {
+                let _ = std::fs::remove_file(&target);
+                return Err(self.fail(anyhow::Error::new(e)));
+            }
+        }
+        *self.sh.current.lock().unwrap() = name.clone();
+        self.open = Some(OpenFile { w: BufWriter::with_capacity(1 << 20, file), target, mtime: mtime(e), written: 0, name });
         Ok(true)
     }
 
     fn data(&mut self, b: &[u8]) -> io::Result<()> {
         self.check_cancel()?;
         let Some(o) = self.open.as_mut() else { return Ok(()) };
+        {
+            let mut lim = self.sh.limits.lock().unwrap();
+            if let Err(e) = lim.check_timeout().and_then(|_| lim.record_bytes(b.len() as u64, o.written, &o.name)) {
+                let target = o.target.display().to_string();
+                return Err(self.fail(anyhow::Error::new(e).context(target)));
+            }
+        }
         if let Err(x) = o.w.write_all(b) {
             let target = o.target.display().to_string();
             return Err(self.fail(anyhow::Error::new(x).context(format!("Yazılamadı: {target}"))));
@@ -288,15 +305,23 @@ pub(crate) fn extract(
     only: &crate::Only,
     progress: &mut dyn FnMut(Progress),
     cancelled: &dyn Fn() -> bool,
+    policy: ExtractionPolicy,
 ) -> Result<ExtractStats> {
     // Validate every name before writing anything.
+    policy.validate_entry_count(a.entries().len() as u64)?;
     let mut total = 0u64;
     for e in a.entries() {
-        let rel = sanitize(&display_name(e))?;
-        if !e.is_dir && rel.as_deref().is_some_and(|r| only.wants(r)) {
-            total += e.size;
+        let name = display_name(e);
+        let rel = sanitize(&name)?;
+        if !e.is_dir {
+            policy.validate_single_declared_size(e.size, &name)?;
+            if e.packed_size > 0 { policy.validate_compression_ratio(e.packed_size, e.size, &name)?; }
+            if rel.as_deref().is_some_and(|r| only.wants(r)) {
+                total = total.saturating_add(e.size);
+            }
         }
     }
+    policy.validate_total_declared_size(total)?;
     std::fs::create_dir_all(dest).with_context(|| format!("Klasör oluşturulamadı: {}", dest.display()))?;
     let sh = Shared {
         dest,
@@ -307,6 +332,7 @@ pub(crate) fn extract(
         stats: Mutex::new(ExtractStats::default()),
         current: Mutex::new(String::new()),
         error: Mutex::new(None),
+        limits: Mutex::new(LimitTracker::new(policy)),
     };
     let report = |progress: &mut dyn FnMut(Progress), sh: &Shared| {
         let current = sh.current.lock().unwrap().clone();

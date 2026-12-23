@@ -1,4 +1,4 @@
-//! rf-mac: the macOS platform layer of Brysk.
+//! rf-mac: the macOS platform layer of Çanta.
 //!
 //! `rf-win` re-exports this crate on macOS (its Windows modules are cfg-gated) and is itself
 //! the Windows platform layer, so `rf-app` keeps calling `rf_win::<module>` on both. The modules below mirror
@@ -42,6 +42,8 @@ pub mod hotkey;
 pub mod indexer;
 pub mod input;
 pub mod known;
+pub mod network;
+pub mod ntfs;
 pub mod listing;
 pub mod search;
 pub mod localized;
@@ -50,6 +52,7 @@ pub mod osver;
 pub mod preview_host;
 pub mod recycle;
 pub mod shell;
+pub mod services;
 pub mod single_instance;
 pub mod sta;
 pub mod thumbs;

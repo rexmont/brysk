@@ -9,7 +9,7 @@ body:
     id: what
     attributes:
       label: What happened?
-      description: What did you expect, and what did Brysk do instead?
+      description: What did you expect, and what did Çanta do instead?
     validations:
       required: true
   - type: textarea
@@ -23,7 +23,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: Brysk version
+      label: Çanta version
       description: Find this in Settings → About.
     validations:
       required: true

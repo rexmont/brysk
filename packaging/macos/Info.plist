@@ -5,25 +5,25 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleExecutable</key>
-    <string>brysk</string>
+    <string>chanta</string>
     <key>CFBundleIdentifier</key>
-    <string>com.rexmont.brysk</string>
+    <string>com.pishguy.chanta</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Brysk</string>
+    <string>Chanta</string>
     <key>CFBundleDisplayName</key>
-    <string>Brysk</string>
+    <string>Çanta</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.2</string>
+    <string>0.2.2</string>
     <key>CFBundleVersion</key>
-    <string>6</string>
+    <string>8</string>
     <key>SUFeedURL</key>
-    <string>https://raw.githubusercontent.com/rexmont/brysk/macos/packaging/macos/appcast.xml</string>
+    <string>https://raw.githubusercontent.com/pishguy/chanta/main/packaging/macos/appcast.xml</string>
     <key>SUPublicEDKey</key>
-    <string>yxOvuto/41mS/9+r57zNNJ7HaTRkIgo28UeF+wsTHeo=</string>
+    <string>S1dbGUKQBX/G3MVo42C+iISI188Yno/FV/Dc2yYMuk8=</string>
     <key>SUEnableAutomaticChecks</key>
     <true/>
     <key>SUAutomaticallyUpdate</key>
@@ -45,20 +45,20 @@
     <!-- The folders the file manager reads: macOS shows its own consent prompt the first
          time one of them is touched (TCC), naming the app with these texts. -->
     <key>NSDesktopFolderUsageDescription</key>
-    <string>Brysk shows and manages the files on your Desktop.</string>
+    <string>Çanta shows and manages the files on your Desktop.</string>
     <key>NSDocumentsFolderUsageDescription</key>
-    <string>Brysk shows and manages the files in your Documents folder.</string>
+    <string>Çanta shows and manages the files in your Documents folder.</string>
     <key>NSDownloadsFolderUsageDescription</key>
-    <string>Brysk shows and manages the files in your Downloads folder.</string>
+    <string>Çanta shows and manages the files in your Downloads folder.</string>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Brysk uses Finder, Terminal and System Events for Open With, Open Terminal and Set Desktop Picture.</string>
+    <string>Çanta uses Finder, Terminal and System Events for Open With, Open Terminal and Set Desktop Picture.</string>
     <key>NSRemovableVolumesUsageDescription</key>
-    <string>Brysk browses and copies files on external disks.</string>
+    <string>Çanta browses and copies files on external disks.</string>
     <key>NSNetworkVolumesUsageDescription</key>
-    <string>Brysk browses and copies files on network shares.</string>
+    <string>Çanta browses and copies files on network shares.</string>
     <!-- Not sandboxed: a file manager must reach every folder the user can. Developer ID +
          hardened runtime is the distribution route. -->
     <key>NSHumanReadableCopyright</key>
-    <string>Brysk — a file manager built for macOS.</string>
+    <string>Çanta — a file manager built for macOS.</string>
 </dict>
 </plist>

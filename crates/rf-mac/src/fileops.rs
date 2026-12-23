@@ -169,7 +169,7 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     if same_item && from.as_os_str().as_bytes() != to.as_os_str().as_bytes()
         && from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase() {
         let parent = from.parent().unwrap_or(Path::new("."));
-        let temp = unique_name(parent, ".brysk-rename", "");
+        let temp = unique_name(parent, ".chanta-rename", "");
         exclusive(from, &temp)?;
         if let Err(e) = exclusive(&temp, to) {
             exclusive(&temp, from)?;
@@ -272,7 +272,7 @@ mod tests {
 
     #[test]
     fn case_only_rename_works_without_replacing_a_different_file() {
-        let dir = std::env::temp_dir().join(format!("brysk-rename-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("chanta-rename-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir(&dir).unwrap();
         let path = dir.join("report.txt");

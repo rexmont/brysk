@@ -44,7 +44,7 @@ fn commands() -> Vec<Cmd> {
         cmd!("Yenile", "F5", L::RotateCw, Refresh),
         #[cfg(windows)]
         cmd!("Ağ sürücüsüne bağlan…", "", L::Network, MapNetworkDrive),
-        cmd!("Brysk'ı yeniden başlat", "Ctrl+Alt+Shift+R", L::RotateCw, RestartApp),
+        cmd!("Çanta'ı yeniden başlat", "Ctrl+Alt+Shift+R", L::RotateCw, RestartApp),
         cmd!("Oturumu kaydet…", "", L::Save, SaveSession),
         #[cfg(windows)]
         cmd!("Ağ sürücüsü bağlantısını kes…", "", L::Network, DisconnectNetworkDrive),

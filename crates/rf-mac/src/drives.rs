@@ -94,7 +94,7 @@ fn mount_mask(drives: &[Drive]) -> u32 {
 // ---------------------------------------------------------------- enumeration
 
 /// Cached kernel data only: disconnected network volumes must not stall discovery.
-fn mount_snapshot() -> Vec<libc::statfs> {
+pub(crate) fn mount_snapshot() -> Vec<libc::statfs> {
     let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
     if count < 0 {
         return Vec::new();
@@ -152,20 +152,73 @@ fn labels() -> &'static std::collections::HashMap<PathBuf, String> {
 }
 
 fn drives_from_mounts(mounts: &[libc::statfs]) -> Vec<Drive> {
+    use std::collections::{HashMap, HashSet};
+    let text = |s: &[libc::c_char]| unsafe { CStr::from_ptr(s.as_ptr()) }.to_string_lossy().into_owned();
+    // The partition a mount comes from: `/dev/disk4s2` for macOS's own mount,
+    // `disk4s2.local:/mnt/Local_Disk` for the NFS one anylinuxfs makes.
+    let source_device = |from: &str| -> Option<String> {
+        if let Some(dev) = from.strip_prefix("/dev/") {
+            return Some(dev.to_string());
+        }
+        let host = from.split(':').next()?;
+        let dev = host.strip_suffix(".local").unwrap_or(host);
+        (dev.starts_with("disk") && dev.chars().nth(4).is_some_and(|c| c.is_ascii_digit())).then(|| dev.to_string())
+    };
+    // `disk4s2.local:/mnt/Local_Disk` is how anylinuxfs serves an NTFS partition over NFS. macOS
+    // (or the NTFS driver) keeps its own read-only mount of the same partition beside it, and the
+    // sidebar would list the volume twice: the dead read-only one and the mount that can be
+    // written. The read-only one is left out.
+    let served: HashSet<String> = mounts
+        .iter()
+        .filter(|st| text(&st.f_fstypename) == "nfs")
+        .filter_map(|st| source_device(&text(&st.f_mntfromname)))
+        .collect();
+    // the volume's own name: the NFS mount point is the sanitized one (Local_Disk for "Local Disk")
+    let mut names: HashMap<String, String> = HashMap::new();
+    for st in mounts {
+        if text(&st.f_fstypename) == "nfs" {
+            continue;
+        }
+        let Some(device) = source_device(&text(&st.f_mntfromname)) else { continue };
+        let root = text(&st.f_mntonname);
+        let name = Path::new(&root).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = name.strip_suffix(".localized").unwrap_or(&name).to_string();
+        names.entry(device).or_insert(name);
+    }
     let mut out = Vec::new();
     for st in mounts {
-        let root = PathBuf::from(std::ffi::OsStr::from_bytes(unsafe { CStr::from_ptr(st.f_mntonname.as_ptr()) }.to_bytes()));
-        let fs = unsafe { CStr::from_ptr(st.f_fstypename.as_ptr()) }.to_string_lossy().into_owned();
+        let root = PathBuf::from(text(&st.f_mntonname));
+        let fs = text(&st.f_fstypename);
         if root != Path::new("/") && (st.f_flags & libc::MNT_DONTBROWSE as u32 != 0 || matches!(fs.as_str(), "devfs" | "autofs")) {
             continue;
         }
+        let from = text(&st.f_mntfromname);
+        let device = source_device(&from);
+        if fs != "nfs" && device.as_ref().is_some_and(|d| served.contains(d)) {
+            continue;
+        }
         let name = root.file_name().map(|n| n.to_string_lossy()).unwrap_or("Macintosh HD".into());
-        let label = name.strip_suffix(".localized").unwrap_or(&name).to_string();
+        let mut label = name.strip_suffix(".localized").unwrap_or(&name).to_string();
+        if fs == "nfs" {
+            if let Some(own) = device.as_ref().and_then(|d| names.get(d)) {
+                label = own.clone();
+            }
+        }
+        let mut kind = kind_of(&fs, st.f_flags);
+        // The local NFS mount of an NTFS disk is that disk, not a network share: show it as the
+        // disk it is (the read-only mount it replaces is left out just above).
+        if fs == "nfs" && device.as_ref().is_some_and(|d| served.contains(d)) {
+            kind = if root.parent() == Some(Path::new("/Volumes")) { DriveKind::Removable } else { DriveKind::Fixed };
+        }
+        // External/user-mounted volumes under /Volumes are ejectable; treat as Removable so UI shows eject.
+        if matches!(kind, DriveKind::Fixed | DriveKind::Unknown) && root.parent() == Some(Path::new("/Volumes")) {
+            kind = DriveKind::Removable;
+        }
         out.push(Drive {
             root,
             letter: 'A',
             label,
-            kind: kind_of(&fs, st.f_flags),
+            kind,
             total: st.f_blocks.saturating_mul(u64::from(st.f_bsize)),
             free: st.f_bavail.saturating_mul(u64::from(st.f_bsize)),
             fs,
@@ -176,6 +229,15 @@ fn drives_from_mounts(mounts: &[libc::statfs]) -> Vec<Drive> {
         drive.letter = (b'A' + i.min(25) as u8) as char;
     }
     out
+}
+
+/// The room left on the volume that holds `path`, read now: the drive list is a snapshot, so a
+/// status bar showing its `free` would keep the value of the start-up after a delete.
+pub fn free_space_of(path: &std::path::Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut vfs: libc::statvfs = unsafe { std::mem::zeroed() };
+    (unsafe { libc::statvfs(c.as_ptr(), &mut vfs) } == 0).then(|| vfs.f_bavail as u64 * vfs.f_frsize as u64)
 }
 
 /// The startup volume, then physical volumes, then network mounts, each group sorted by name.
@@ -243,6 +305,30 @@ pub fn seek_penalty(path: &Path) -> Option<bool> {
     // No cheap per-volume rotation query on macOS (an APFS fusion volume is both): unknown.
     let _ = path;
     None
+}
+
+/// Whether the volume holding `path` is mounted read-only: macOS's own NTFS mount, a read-only
+/// image, a locked disk.
+pub fn mounted_read_only(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return true };
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(c.as_ptr(), &mut st) } != 0 {
+        return false;
+    }
+    st.f_flags & libc::MNT_RDONLY as u32 != 0
+}
+
+/// Whether nothing new can be made in `path`: its volume is read-only, or the folder is not
+/// ours to write in.
+pub fn read_only(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    if mounted_read_only(path) {
+        return true;
+    }
+    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return true };
+    let denied = unsafe { libc::access(c.as_ptr(), libc::W_OK) };
+    denied != 0
 }
 
 /// The volume a path lives on.
@@ -318,6 +404,26 @@ mod tests {
         assert_eq!(before, mount_mask(&drives_from_mounts(&[root])), "disconnect restores the original set");
     }
 
+    fn set_source(st: &mut libc::statfs, src: &str) {
+        assert!(src.len() < st.f_mntfromname.len());
+        for (slot, byte) in st.f_mntfromname.iter_mut().zip(src.bytes()) {
+            *slot = byte as libc::c_char;
+        }
+    }
+
+    #[test]
+    fn a_volume_served_over_nfs_is_listed_once_under_its_own_name() {
+        let mut ntfs = mount("/Volumes/Local Disk", "ntfs", libc::MNT_LOCAL as u32 | libc::MNT_RDONLY as u32);
+        set_source(&mut ntfs, "/dev/disk4s2");
+        let mut nfs = mount("/Volumes/Local_Disk", "nfs", 0);
+        set_source(&mut nfs, "disk4s2.local:/mnt/Local_Disk");
+        let drives = drives_from_mounts(&[ntfs, nfs]);
+        assert_eq!(drives.len(), 1, "the read-only mount of the same partition is not listed again");
+        assert_eq!(drives[0].root, Path::new("/Volumes/Local_Disk"));
+        assert_eq!(drives[0].label, "Local Disk", "the volume's own name, not the sanitized mount point");
+        assert_eq!(drives[0].kind, DriveKind::Removable, "the local NFS mount is the disk, not a share");
+    }
+
     #[test]
     fn macos_volumes_are_not_limited_by_windows_drive_letters() {
         let mounts: Vec<_> = (0..30).map(|i| mount(&format!("/custom-mounts/{i}"), "nfs", 0)).collect();
@@ -328,5 +434,30 @@ mod tests {
     fn cached_kernel_snapshot_includes_the_startup_volume() {
         let drives = drives_from_mounts(&mount_snapshot());
         assert_eq!(drives.first().map(|d| d.root.as_path()), Some(Path::new("/")));
+    }
+
+    #[test]
+    fn a_read_only_folder_cannot_take_new_items() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("rf-mac-readonly-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(!read_only(&d), "a fresh folder is ours to write in");
+        assert!(!mounted_read_only(&d), "the temp volume is not mounted read-only");
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o555)).unwrap();
+        assert!(read_only(&d), "no write permission: nothing new can be made");
+        assert!(!mounted_read_only(&d), "the volume itself is still read/write");
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_free_space_is_read_now_from_the_volume_that_holds_the_path() {
+        // the folder a delete emptied is asked again, not remembered: the value is the live one
+        let root = free_space_of(Path::new("/")).expect("the startup volume answers");
+        assert!(root > 0);
+        let temp = std::env::temp_dir();
+        assert!(free_space_of(&temp).is_some(), "a folder on a mounted volume answers");
+        assert_eq!(free_space_of(Path::new("/no/such/place/at/all")), None);
     }
 }

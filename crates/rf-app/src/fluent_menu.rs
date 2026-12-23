@@ -414,7 +414,7 @@ fn sync_popups(view: &Entity<MenuView>, cx: &mut App) -> bool {
     let dark = match crate::settings::theme_override() {
         crate::settings::ThemePref::Light => false,
         crate::settings::ThemePref::Dark | crate::settings::ThemePref::Black => true,
-        crate::settings::ThemePref::System => dark,
+        crate::settings::ThemePref::System | crate::settings::ThemePref::Aero => dark,
     };
     let keep = have.iter().zip(&wanted).take_while(|(h, w)| h.1 == **w).count();
     let mut wins: Vec<(AnyWindowHandle, LevelKey)> = have[..keep].to_vec();
@@ -1088,7 +1088,7 @@ impl Render for MenuView {
                     .top(px(y))
                     .w(px(W))
                     .rounded(theme::RADIUS)
-                    .bg(p.card_bg)
+                    .bg(theme::menu_fill(&p))
                     .border_1()
                     .border_color(p.border)
                     .shadow_lg()

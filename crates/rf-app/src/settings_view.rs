@@ -936,21 +936,21 @@ fn macos_cards(p: &Palette, s: &Settings) -> Vec<AnyElement> {
         section(p, "macOS"),
         if cfg!(debug_assertions) {
             card(p, L::FolderOpen, tx("Finder Dock tümleştirmesi", "Finder Dock integration"),
-                Some(tx("Finder Dock tümleştirmesi, kararlı Brysk uygulaması tarafından yönetilir.", "Finder Dock integration is handled by the release app.")),
+                Some(tx("Finder Dock tümleştirmesi, kararlı Çanta uygulaması tarafından yönetilir.", "Finder Dock integration is handled by the release app.")),
                 div().into_any_element())
         } else {
-            card(p, L::FolderOpen, tx("Finder Dock simgesinden Brysk'ı aç", "Open Brysk from the Finder Dock icon"),
-            Some(tx("Küçük bir arka plan yardımcısı, Brysk kapalıyken de Finder tıklamalarını yönlendirir. Erişilebilirlik izni gerekir. Sağ tık ve değiştirici tuşlarla tıklamalar Finder'da kalır.", "A small background helper opens Brysk from Finder clicks, even after Quit. Requires Accessibility access. Right-clicks and modified clicks keep their Finder behavior.")),
+            card(p, L::FolderOpen, tx("Finder Dock simgesinden Çanta'ı aç", "Open Çanta from the Finder Dock icon"),
+            Some(tx("Küçük bir arka plan yardımcısı, Çanta kapalıyken de Finder tıklamalarını yönlendirir. Erişilebilirlik izni gerekir. Sağ tık ve değiştirici tuşlarla tıklamalar Finder'da kalır.", "A small background helper opens Çanta from Finder clicks, even after Quit. Requires Accessibility access. Right-clicks and modified clicks keep their Finder behavior.")),
             switch("finder-dock-redirect", p, enabled, move |_, cx| settings::set_finder_dock_redirect(!enabled, cx)))
         },
     ];
     if enabled && !cfg!(debug_assertions) {
         let status = match finder_replace::status() {
-            Status::Active => tx("Etkin. Finder'a tıklamak, Brysk'tan çıktıktan sonra da Brysk'ı açar.", "Active. Finder clicks open Brysk, including after Quit."),
-            Status::NeedsAccessibility => tx("Sistem Ayarları → Gizlilik ve Güvenlik → Erişilebilirlik'te Brysk'a izin verin, ardından Brysk'a dönün.", "Allow Brysk in System Settings → Privacy & Security → Accessibility, then return to Brysk."),
-            Status::TapUnavailable => tx("Finder tıklama erişimi başlatılamadı. Erişilebilirlik iznini ve gerekirse Giriş İzleme'yi denetleyip Brysk'a dönün. Finder tıklamaları değiştirilmez.", "Finder click access could not start. Check Accessibility and, if needed, Input Monitoring, then return to Brysk. Finder clicks pass through."),
-            Status::AppUnavailable => tx("Brysk kullanılamıyor veya konumu değişti. Finder tıklamaları normale döndü. Brysk'ı kurulu konumundan yeniden açın.", "Brysk is unavailable or its location changed. Finder clicks have been restored. Reopen Brysk from its installed location."),
-            Status::NeedsBackgroundApproval => tx("Sistem Ayarları'nda Brysk'ın arka plan etkinliğine izin verin.", "Allow Brysk’s background activity in System Settings."),
+            Status::Active => tx("Etkin. Finder'a tıklamak, Çanta'tan çıktıktan sonra da Çanta'ı açar.", "Active. Finder clicks open Çanta, including after Quit."),
+            Status::NeedsAccessibility => tx("Sistem Ayarları → Gizlilik ve Güvenlik → Erişilebilirlik'te Çanta'a izin verin, ardından Çanta'a dönün.", "Allow Çanta in System Settings → Privacy & Security → Accessibility, then return to Çanta."),
+            Status::TapUnavailable => tx("Finder tıklama erişimi başlatılamadı. Erişilebilirlik iznini ve gerekirse Giriş İzleme'yi denetleyip Çanta'a dönün. Finder tıklamaları değiştirilmez.", "Finder click access could not start. Check Accessibility and, if needed, Input Monitoring, then return to Çanta. Finder clicks pass through."),
+            Status::AppUnavailable => tx("Çanta kullanılamıyor veya konumu değişti. Finder tıklamaları normale döndü. Çanta'ı kurulu konumundan yeniden açın.", "Çanta is unavailable or its location changed. Finder clicks have been restored. Reopen Çanta from its installed location."),
+            Status::NeedsBackgroundApproval => tx("Sistem Ayarları'nda Çanta'ın arka plan etkinliğine izin verin.", "Allow Çanta’s background activity in System Settings."),
             Status::Off | Status::Starting => tx("Başlatılıyor…", "Starting…"),
         };
         cards.push(card(p, L::ShieldCheck, tx("Finder tıklama erişimi", "Finder click access"), Some(status),
@@ -962,10 +962,39 @@ fn macos_cards(p: &Palette, s: &Settings) -> Vec<AnyElement> {
                 }
             })));
     }
+    // NTFS: macOS mounts it read-only; ntfsmac mounts it read/write (a separate tool of the user's)
+    let ntfs_tool = rf_win::ntfs::available();
+    cards.push(card(
+        p,
+        L::HardDrive,
+        tx("NTFS sürücülerini otomatik bağla", "Mount NTFS drives automatically"),
+        Some(if ntfs_tool {
+            tx(
+                "Takılan NTFS birimleri ntfsmac ile okuma/yazma olarak bağlanır (macOS onları salt okunur bağlar). Her bağlama için yönetici onayı sorulur.",
+                "Plugged-in NTFS volumes are mounted read/write with ntfsmac (macOS mounts them read-only). The administrator is asked for each mount.",
+            )
+        } else {
+            tx(
+                "ntfsmac kurulu değil: NTFS birimlerini yazma için bağlamak onu gerektirir (brew install ntfsmac).",
+                "ntfsmac is not installed: mounting NTFS volumes for writing needs it (brew install ntfsmac).",
+            )
+        }),
+        sw("auto-mount-ntfs", p, s.auto_mount_ntfs, |s, v| s.auto_mount_ntfs = v),
+    ));
     cards.push(card(p, L::PanelTop, tx("Menü çubuğu simgesini göster", "Show menu-bar icon"),
-        Some(tx("Brysk çalışırken pencerelere ve Ayarlar'a hızlı erişim.", "Quick access to windows and Settings while Brysk is running.")),
+        Some(tx("Çanta çalışırken pencerelere ve Ayarlar'a hızlı erişim.", "Quick access to windows and Settings while Çanta is running.")),
         sw("menu-bar-icon", p, s.show_menu_bar_icon, |s, v| s.show_menu_bar_icon = v)));
     cards
+}
+
+/// The text sizes offered for the interface (px); `None` is the theme's own 16.
+const UI_SIZES: [Option<u32>; 8] = [None, Some(13), Some(14), Some(15), Some(17), Some(18), Some(20), Some(22)];
+
+fn ui_size_label(n: Option<u32>) -> String {
+    match n {
+        None => format!("{} (16 px)", t!("Varsayılan")),
+        Some(n) => format!("{n} px"),
+    }
 }
 
 /// Background tint presets (Files' "Background color").
@@ -1096,23 +1125,11 @@ fn accent_card(p: &Palette, s: &Settings) -> AnyElement {
         );
     }
     let custom = current.is_some_and(|c| !ACCENT_CHOICES.contains(&c));
-    let shown = s.accent_color.clone();
     row = row.child(chip("accent-own", t!("Kendi rengim…"), custom, p).on_click(move |_, window, cx| {
-        crate::prompt::show(
-            t!("Vurgu rengi"),
-            Some(t!("Rengi #RRGGBB biçiminde yazın, örneğin #F7630C.").to_string()),
-            Some((shown.clone(), "#F7630C".to_string())),
-            vec![
-                crate::prompt::Button::new(t!("Kaydet"), crate::prompt::Kind::Primary, |text, _, cx| {
-                    let color = accent_answer(&text.unwrap_or_default())?;
-                    settings::update(cx, move |s| s.accent_color = color);
-                    Ok(())
-                }),
-                crate::prompt::Button::cancel(),
-            ],
-            window,
-            cx,
-        );
+        // a colour picker, not a hex box: the same dialog the Aero colours use
+        crate::prompt::show_color(t!("Vurgu rengi"), current.unwrap_or_else(rf_win::accent::color), move |color, cx| {
+            settings::update(cx, move |s| s.accent_color = rf_win::accent::to_hex(color));
+        }, window, cx);
     }));
     card(
         p,
@@ -1150,7 +1167,7 @@ fn backdrop_card(p: &Palette, s: &Settings) -> AnyElement {
         // permission) they are not, and the line would be untrue. Before the engine has chosen (no window has glass yet) the mode is
         // Off and the line is left out; the page is drawn again once the glass is on the window.
         if rf_win::glass::capture_mode() == rf_win::glass::CaptureMode::Affinity {
-            notes.push(t!("Bu Windows sürümünde ya da ekran görüntüsü kenarlığı izni kapalıyken Brysk pencereleri ekran görüntülerinde, kayıtlarda ve ekran paylaşımında görünmez.").to_string());
+            notes.push(t!("Bu Windows sürümünde ya da ekran görüntüsü kenarlığı izni kapalıyken Çanta pencereleri ekran görüntülerinde, kayıtlarda ve ekran paylaşımında görünmez.").to_string());
         }
         if let Some(why) = crate::glass::failure() {
             notes.push(t!("Cam başlatılamadı: {reason}. Mica kullanılıyor.").replace("{reason}", &why));
@@ -1473,6 +1490,221 @@ pub(crate) fn hg_focus(cx: &mut App, i: usize) -> FocusHandle {
 
 /// The HyperGlass card: five sliders for the look of the glass, each with its value, and a button back to the shipped look. Shown
 /// under the backdrop card while the backdrop is Glass.
+/// Aero colour presets: the window/sidebar glass (the light theme takes a pale wash of the same
+/// hue) and the command bar gradient's top and bottom ends.
+const AERO_COLOR_PRESETS: [u32; 8] = [0x22364B, 0x16283A, 0x2E4A66, 0x1E3F46, 0x243F33, 0x3B3347, 0x4A3340, 0x3A3A3A];
+/// Text colours that stay readable on the dark and the light themes.
+const TEXT_COLOR_PRESETS: [u32; 8] = [0xFFFFFF, 0xE0E0E0, 0xA0A0A0, 0x1A1A1A, 0x000000, 0x66B8FF, 0xFFB900, 0xFF99A4];
+const AERO_BAR_TOP_PRESETS: [u32; 6] = [0x73A8B8, 0x8FB8D8, 0x5C8FA8, 0x7FA8D8, 0x6FB8A8, 0x8A9AB8];
+const AERO_BAR_BOTTOM_PRESETS: [u32; 6] = [0x125C77, 0x1D4E89, 0x1F6F5C, 0x5B3A8C, 0x8C3A3A, 0x3A3F4A];
+
+/// One colour setting: Default (the shipped colour), the preset swatches, or any colour from
+/// the picker. `current` is the stored colour (`None` = default).
+fn color_control(
+    p: &Palette,
+    id: &'static str,
+    default_id: &'static str,
+    own_id: &'static str,
+    current: Option<u32>,
+    presets: &'static [u32],
+    default_color: u32,
+    prompt_title: &'static str,
+    apply: impl Fn(&mut Settings, Option<u32>) + Copy + 'static,
+) -> AnyElement {
+    let pp = *p;
+    let chip = move |cid: &'static str, label: &'static str, on: bool, dot: Option<u32>| {
+        let mut el = h_flex()
+            .id(cid)
+            .h(px(28.))
+            .px_2p5()
+            .gap_1p5()
+            .items_center()
+            .rounded(theme::RADIUS_SM)
+            .border_1()
+            .border_color(if on { pp.accent } else { pp.border })
+            .bg(pp.hover)
+            .text_sm()
+            .cursor_pointer()
+            .hover(|d| d.bg(pp.pressed));
+        if let Some(c) = dot {
+            el = el.child(div().size(px(14.)).rounded_full().bg(gpui_kit::rgb(c)).border_1().border_color(pp.border));
+        }
+        el.child(label)
+    };
+    let mut row = h_flex().flex_wrap().gap_2().items_center().justify_end().child(
+        chip(default_id, t!("Varsayılan"), current.is_none(), Some(default_color))
+            .on_click(move |_, _, cx| settings::update(cx, move |s| apply(s, None))),
+    );
+    for (i, c) in presets.iter().copied().enumerate() {
+        let on = current == Some(c);
+        row = row.child(
+            div()
+                .id((id, i))
+                .size(px(22.))
+                .rounded_full()
+                .bg(gpui_kit::rgb(c))
+                .border_2()
+                .border_color(if on { pp.text } else { gpui_kit::transparent_black() })
+                .cursor_pointer()
+                .on_click(move |_, _, cx| settings::update(cx, move |s| apply(s, Some(c)))),
+        );
+    }
+    let custom = current.is_some_and(|c| !presets.contains(&c));
+    row = row.child(chip(own_id, t!("Kendi rengim…"), custom, None).on_click(move |_, window, cx| {
+        // the colour picker (hue bar, saturation/value square, hex box)
+        crate::prompt::show_color(prompt_title, current.unwrap_or(default_color), move |color, cx| {
+            settings::update(cx, move |s| apply(s, Some(color)));
+        }, window, cx);
+    }));
+    row.into_any_element()
+}
+
+/// The Aero card: the Aero switch, the glass strength slider (0..=100: how much of the desktop
+/// shows through the window veil and sidebar glass), and the Aero colours: the window/sidebar
+/// glass colour and both ends of the command bar gradient.
+fn aero_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
+    // (their own slider ids and focus handles: the HyperGlass sliders use 0..4 and the Dock's size slider 5)
+    let mut row_for = |id: usize, value: u8, get: fn(&App) -> u8, apply: fn(u8, &mut App)| -> AnyElement {
+        let spec = SliderSpec { id, max: 100, big: 10, get: std::rc::Rc::new(get), apply: std::rc::Rc::new(apply), release: None };
+        h_flex()
+            .gap_3()
+            .items_center()
+            .child(slider_for(spec, p, value, hg_focus(cx, id), false))
+            .child(div().w(px(32.)).flex_shrink_0().text_right().text_sm().text_color(p.text_secondary).child(value.to_string()))
+            .into_any_element()
+    };
+    let value = s.aero_glass.unwrap_or(settings::AERO_GLASS_DEFAULT).min(100);
+    let control = row_for(
+        6,
+        value,
+        |cx| cx.global::<Settings>().aero_glass.unwrap_or(settings::AERO_GLASS_DEFAULT).min(100),
+        |v, cx| {
+            if cx.global::<Settings>().aero_glass.unwrap_or(settings::AERO_GLASS_DEFAULT) != v {
+                settings::update_live(cx, |s| s.aero_glass = Some(v));
+            }
+        },
+    );
+    let blur_value = s.aero_blur.unwrap_or(settings::AERO_BLUR_DEFAULT).min(100);
+    let blur = row_for(
+        7,
+        blur_value,
+        |cx| cx.global::<Settings>().aero_blur.unwrap_or(settings::AERO_BLUR_DEFAULT).min(100),
+        |v, cx| {
+            if cx.global::<Settings>().aero_blur.unwrap_or(settings::AERO_BLUR_DEFAULT) != v {
+                settings::update_live(cx, |s| s.aero_blur = Some(v));
+            }
+        },
+    );
+    let opacity_value = s.aero_opacity.unwrap_or(settings::AERO_OPACITY_DEFAULT).min(100);
+    let opacity = row_for(
+        8,
+        opacity_value,
+        |cx| cx.global::<Settings>().aero_opacity.unwrap_or(settings::AERO_OPACITY_DEFAULT).min(100),
+        |v, cx| {
+            if cx.global::<Settings>().aero_opacity.unwrap_or(settings::AERO_OPACITY_DEFAULT) != v {
+                settings::update_live(cx, |s| s.aero_opacity = Some(v));
+            }
+        },
+    );
+    shell(p)
+        .child(card_body(
+            p,
+            L::AppWindow,
+            t!("Windows 7 Aero görünümü").into(),
+            Some(t!("Pencere camı bulanık masaüstünü gösterir; başlık çubuğunda macOS'un renkli pencere düğmeleri çizilir ve sistemin trafik ışıkları gizlenir.").into()),
+            Some(sw("aero7", p, s.aero7.unwrap_or(true), |s, v| s.aero7 = Some(v))),
+        ))
+        .child(div().h(px(1.)).bg(p.divider))
+        .child(sub(
+            p,
+            t!("Cam şiddeti"),
+            Some(t!("Pencerenin ve kenar çubuğunun camından masaüstünün ne kadar görüneceği. 0'da cam opaktır ve bulanıklık görünmez; 100'de en berrak camdır.")),
+            control,
+        ))
+        .child(div().h(px(1.)).bg(p.divider))
+        .child(sub(
+            p,
+            t!("Cam bulanıklığı"),
+            Some(t!("Arka plandaki masaüstünün camdan görünürken ne kadar bulanık olacağı. 50 sistemin kendi bulanıklığıdır, 0'da bulanıklık kapanır.")),
+            blur,
+        ))
+        .child(div().h(px(1.)).bg(p.divider))
+        .child(sub(
+            p,
+            t!("Pencere opaklığı"),
+            Some(t!("Pencere cam yüzeylerinin opaklığı: 100 cam şiddetinin verdiği görünüm, 0 tamamen saydam bir pencere.")),
+            opacity,
+        ))
+        .child(div().h(px(1.)).bg(p.divider))
+        .child(sub(
+            p,
+            t!("Uygulama rengi"),
+            Some(t!("Pencerenin ve kenar çubuğunun Aero cam rengi. Açık temada seçtiğiniz rengin açık tonu kullanılır.")),
+            color_control(
+                p,
+                "aero-color",
+                "aero-color-default",
+                "aero-color-own",
+                s.aero_color,
+                &AERO_COLOR_PRESETS,
+                if p.dark { 0x22364B } else { 0xAFD3F3 },
+                t!("Aero uygulama rengi"),
+                |s, c| s.aero_color = c,
+            ),
+        ))
+        .child(div().h(px(1.)).bg(p.divider))
+        // one row for the gradient with BOTH ends, and a preview of the two together
+        .child(sub(
+            p,
+            t!("Komut çubuğu gradyanı"),
+            Some(t!("Komut çubuğunun gradyanı: orta renk ortada, kenar rengi ondan yukarı ve aşağı. Önizleme ikisini birlikte gösterir.")),
+            {
+                let label = |text: &'static str| div().w(px(72.)).flex_shrink_0().text_right().whitespace_nowrap().text_xs().text_color(p.text_secondary).child(crate::i18n::t(text));
+                v_flex()
+                    .gap_2()
+                    .items_end()
+                    .child(
+                        div()
+                            .h(px(20.))
+                            .w(px(220.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(p.border)
+                            .overflow_hidden()
+                            .child(crate::theme::aero_bar_gradient(s.aero_bar_top, s.aero_bar_bottom).size_full()),
+                    )
+                    .child(
+                        h_flex().gap_2().items_center().child(label("Kenar rengi")).child(color_control(
+                            p,
+                            "aero-bar-top",
+                            "aero-bar-top-default",
+                            "aero-bar-top-own",
+                            Some(s.aero_bar_top),
+                            &AERO_BAR_TOP_PRESETS,
+                            settings::AERO_BAR_TOP_DEFAULT,
+                            t!("Komut çubuğu kenar rengi"),
+                            |s, c| s.aero_bar_top = c.unwrap_or(settings::AERO_BAR_TOP_DEFAULT),
+                        )),
+                    )
+                    .child(
+                        h_flex().gap_2().items_center().child(label("Orta renk")).child(color_control(
+                            p,
+                            "aero-bar-bottom",
+                            "aero-bar-bottom-default",
+                            "aero-bar-bottom-own",
+                            Some(s.aero_bar_bottom),
+                            &AERO_BAR_BOTTOM_PRESETS,
+                            settings::AERO_BAR_BOTTOM_DEFAULT,
+                            t!("Komut çubuğu orta rengi"),
+                            |s, c| s.aero_bar_bottom = c.unwrap_or(settings::AERO_BAR_BOTTOM_DEFAULT),
+                        )),
+                    )
+                    .into_any_element()
+            },
+        ))
+        .into_any_element()
+}
+
 fn hyperglass_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     let reset = button("hg-reset", p, t!("Varsayılana dön"), |_, cx| settings::update(cx, |s| s.reset_hyperglass()));
     let mut rows: Vec<AnyElement> = Vec::new();
@@ -1518,7 +1750,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 "theme",
                 p,
                 s.theme,
-                vec![(ThemePref::System, t!("Sistem ayarını kullan").into()), (ThemePref::Light, crate::i18n::tx("Açık", "Light").into()), (ThemePref::Dark, t!("Koyu").into()), (ThemePref::Black, t!("Siyah (OLED)").into())],
+                vec![(ThemePref::Aero, "Aero".into()), (ThemePref::System, t!("Sistem ayarını kullan").into()), (ThemePref::Light, crate::i18n::tx("Açık", "Light").into()), (ThemePref::Dark, t!("Koyu").into()), (ThemePref::Black, t!("Siyah (OLED)").into())],
                 |s, v| s.theme = v,
             ),
         ),
@@ -1557,6 +1789,11 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     // (the material card is Windows 11's Mica/Acrylic; macOS windows are solid)
     if cfg!(windows) {
         v.insert(1, backdrop_card(p, s));
+    }
+    // Windows 7 Aero glass (macOS): frosted blue glass over the desktop and Windows 7's own
+    // caption buttons instead of the system traffic lights. On by default there.
+    if cfg!(target_os = "macos") {
+        v.insert(1, aero_card(p, s, cx));
     }
     // HyperGlass is the Windows capture engine (`rf-win::glass`); the macOS layer has no lens to tune, so the card
     // would be five sliders that change nothing.
@@ -1642,30 +1879,62 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         },
         cx,
     ));
-    // font
-    let fonts = font_choices(cx);
-    let current_font = s.font.clone().unwrap_or_default();
-    let mut font_opts: Vec<(usize, String)> = vec![(0, t!("Varsayılan").to_string())];
-    font_opts.extend(fonts.iter().enumerate().map(|(i, f)| (i + 1, f.clone())));
-    let cur_ix = fonts.iter().position(|f| *f == current_font).map(|i| i + 1).unwrap_or(0);
-    let fonts2 = fonts.clone();
+    // the terminal panel's own font (the shell under the file list)
+    let tfonts = font_choices(cx);
+    let term_current = s.terminal_font.clone().unwrap_or_default();
+    let mut term_opts: Vec<(usize, String)> = vec![(0, format!("{} (Menlo)", t!("Varsayılan")))];
+    term_opts.extend(tfonts.iter().enumerate().map(|(i, f)| (i + 1, f.clone())));
+    let term_ix = tfonts.iter().position(|f| *f == term_current).map(|i| i + 1).unwrap_or(0);
+    let tfonts2 = tfonts.clone();
+    let term_size = s.terminal_font_size.unwrap_or(12);
+    const TERM_SIZES: [u32; 8] = [10, 11, 12, 13, 14, 16, 18, 20];
     v.push(card(
         p,
-        L::Type,
-        t!("Yazı tipi"),
-        None,
-        select_box("font", p, font_opts.iter().find(|(i, _)| *i == cur_ix).map(|x| x.1.clone()).unwrap_or_default(), move |_| {
-            font_opts
-                .iter()
-                .map(|(i, l)| {
-                    let name = if *i == 0 { None } else { fonts2.get(i - 1).cloned() };
-                    Choice::new(l.clone(), *i == cur_ix, move |_, cx| {
-                        let n = name.clone();
-                        settings::update(cx, |s| s.font = n)
+        L::Terminal,
+        t!("Terminal yazı tipi"),
+        Some(t!("Alt paneldeki terminalin yazı tipi ve boyutu.")),
+        h_flex()
+            .gap_2()
+            .items_center()
+            .child(select_box("term-font", p, term_opts.iter().find(|(i, _)| *i == term_ix).map(|x| x.1.clone()).unwrap_or_default(), move |_| {
+                term_opts
+                    .iter()
+                    .map(|(i, l)| {
+                        let name = if *i == 0 { None } else { tfonts2.get(i - 1).cloned() };
+                        Choice::new(l.clone(), *i == term_ix, move |_, cx| {
+                            let n = name.clone();
+                            settings::update(cx, |s| s.terminal_font = n)
+                        })
                     })
-                })
-                .collect()
-        }),
+                    .collect()
+            }))
+            .child(select_box("term-size", p, format!("{term_size} px"), move |_| {
+                TERM_SIZES
+                    .iter()
+                    .copied()
+                    .map(|n| Choice::new(format!("{n} px"), n == term_size, move |_, cx| settings::update(cx, |s| s.terminal_font_size = (n != 12).then_some(n))))
+                    .collect()
+            }))
+            .into_any_element(),
+    ));
+    // the text colour (the theme's own by default)
+    let default_text: u32 = Rgba::from(p.text).into();
+    v.push(card(
+        p,
+        L::Palette,
+        t!("Metin rengi"),
+        Some(t!("Arayüz metinlerinin rengi. Varsayılan, temanın kendi rengidir (koyu temada beyaz, açık temada koyu).")),
+        color_control(
+            p,
+            "text-color",
+            "text-color-default",
+            "text-color-own",
+            s.text_color,
+            &TEXT_COLOR_PRESETS,
+            default_text,
+            t!("Metin rengi"),
+            |s, c| s.text_color = c,
+        ),
     ));
     v.push(card(p, L::PanelTop, t!("Araç çubuğunu göster"), Some(HINT_TOOLBAR), sw("toolbar", p, s.show_toolbar, |s, v| s.show_toolbar = v)));
     v.push(card(p, L::PanelBottom, t!("Durum çubuğunu göster"), None, sw("statusbar", p, s.show_statusbar, |s, v| s.show_statusbar = v)));
@@ -1837,7 +2106,23 @@ fn hsla_alpha(c: u32, a: f32) -> Hsla {
 
 /// Installed UI-friendly fonts (curated, only those present). The Windows list is the Fluent set; the macOS one is the system
 /// faces and the same widespread app fonts, so the menu is not a row of Windows-only names that are never installed.
+/// [`compute_font_choices`], kept while no font is added: asking the text system for every
+/// installed family is slow on macOS (it builds a CoreText collection and walks every descriptor),
+/// and the settings page asks on every drawn frame while scrolling.
 fn font_choices(cx: &App) -> Vec<String> {
+    static CACHE: parking_lot::Mutex<Option<(u64, Vec<String>)>> = parking_lot::Mutex::new(None);
+    let generation = crate::settings::fonts_generation();
+    if let Some((cached_gen, list)) = CACHE.lock().as_ref()
+        && *cached_gen == generation
+    {
+        return list.clone();
+    }
+    let list = compute_font_choices(cx);
+    *CACHE.lock() = Some((generation, list.clone()));
+    list
+}
+
+fn compute_font_choices(cx: &App) -> Vec<String> {
     let all: HashSet<String> = cx.text_system().all_font_names().into_iter().collect();
     #[cfg(not(target_os = "macos"))]
     const CURATED: [&str; 14] = [
@@ -1873,7 +2158,18 @@ fn font_choices(cx: &App) -> Vec<String> {
         "Menlo",
         "Monaco",
     ];
-    CURATED.iter().filter(|f| all.contains(**f)).map(|f| f.to_string()).collect()
+    let mut v: Vec<String> = CURATED.iter().filter(|f| all.contains(**f)).map(|f| f.to_string()).collect();
+    // The font the user added: always offered, so it shows as selected (and can be picked again
+    // after another font) instead of the list saying "Default" while the UI wears it. It is kept
+    // even when `all_font_names` does not list it: that list has families, and a font file's own
+    // name may be a full name ("AradFD Medium" for the family "AradFD"), which the system still
+    // resolves.
+    if let Some(f) = crate::settings::custom_font_family()
+        && !v.contains(&f)
+    {
+        v.push(f);
+    }
+    v
 }
 
 fn layout(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
@@ -2256,7 +2552,7 @@ fn action_keys(action: &str, keys: &'static str) -> String {
             "ZoomIn" => "Cmd+=",
             "ZoomOut" => "Cmd+-",
             "AddToShelf" => "Cmd+Shift+S",
-            "ToggleDualPane" => "Cmd+Option+D",
+            "ToggleDualPane" => "Ctrl+Shift+D",
             "CloseActivePane" => "Cmd+Shift+W",
             "TogglePreview" => "Cmd+Option+P",
             "ToggleSidebar" => "Cmd+Option+B",
@@ -2419,20 +2715,7 @@ fn tags(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
                     tag_name_dialog(Some((id, rename_name.clone())), window, cx)
                 }))
                 .child(button(("tag-del", id as usize), p, t!("Sil"), move |window, cx| {
-                    crate::prompt::show(
-                        t!("Etiket silinsin mi?"),
-                        Some(t!("Etiket tüm öğelerden kaldırılır. Dosyalar silinmez.").to_string()),
-                        None,
-                        vec![
-                            crate::prompt::Button::new(t!("Sil"), crate::prompt::Kind::Danger, move |_, _, cx| {
-                                crate::tags::update(cx, |t| t.remove(id));
-                                Ok(())
-                            }),
-                            crate::prompt::Button::cancel(),
-                        ],
-                        window,
-                        cx,
-                    )
+                    delete_tag_prompt(id, window, cx)
                 })),
         );
     }
@@ -2451,7 +2734,7 @@ fn tags(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
     ]
 }
 
-const TAG_COLORS: [(&str, u32); 8] = [
+pub(crate) const TAG_COLORS: [(&str, u32); 8] = [
     ("Kırmızı", 0xFF453A),
     ("Turuncu", 0xFF9F0A),
     ("Sarı", 0xFFD60A),
@@ -2462,7 +2745,7 @@ const TAG_COLORS: [(&str, u32); 8] = [
     ("Gri", 0x8E8E93),
 ];
 
-fn tag_name_dialog(existing: Option<(u32, String)>, window: &mut Window, cx: &mut App) {
+pub(crate) fn tag_name_dialog(existing: Option<(u32, String)>, window: &mut Window, cx: &mut App) {
     let title = if existing.is_some() { t!("Etiketi yeniden adlandır") } else { t!("Yeni etiket") };
     let initial = existing.as_ref().map(|e| e.1.clone()).unwrap_or_default();
     crate::prompt::show(
@@ -2481,6 +2764,50 @@ fn tag_name_dialog(existing: Option<(u32, String)>, window: &mut Window, cx: &mu
                         t.add(&name, TAG_COLORS[t.defs.len() % TAG_COLORS.len()].1);
                     }),
                 }
+                Ok(())
+            }),
+            crate::prompt::Button::cancel(),
+        ],
+        window,
+        cx,
+    );
+}
+
+/// Confirms and deletes a tag; shared by the Settings page and the sidebar's tag menu.
+pub(crate) fn delete_tag_prompt(id: u32, window: &mut Window, cx: &mut App) {
+    crate::prompt::show(
+        t!("Etiket silinsin mi?"),
+        Some(t!("Etiket tüm öğelerden kaldırılır. Dosyalar silinmez.").to_string()),
+        None,
+        vec![
+            crate::prompt::Button::new(t!("Sil"), crate::prompt::Kind::Danger, move |_, _, cx| {
+                crate::tags::update(cx, |t| t.remove(id));
+                Ok(())
+            }),
+            crate::prompt::Button::cancel(),
+        ],
+        window,
+        cx,
+    );
+}
+
+/// Makes a tag from a name and puts it on `paths` (the context menu's "new tag").
+pub(crate) fn new_tag_dialog_for(paths: Vec<std::path::PathBuf>, window: &mut Window, cx: &mut App) {
+    crate::prompt::show(
+        t!("Yeni etiket"),
+        None,
+        Some((String::new(), t!("Etiket adı").to_string())),
+        vec![
+            crate::prompt::Button::new(t!("Kaydet"), crate::prompt::Kind::Primary, move |value, _, cx| {
+                let name = value.unwrap_or_default().trim().to_string();
+                if name.is_empty() {
+                    return Err(t!("Bir ad yazın").to_string());
+                }
+                let paths = paths.clone();
+                crate::tags::update(cx, |t| {
+                    let id = t.add(&name, TAG_COLORS[t.defs.len() % TAG_COLORS.len()].1);
+                    t.toggle(&paths, id);
+                });
                 Ok(())
             }),
             crate::prompt::Button::cancel(),
@@ -2587,14 +2914,15 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     use crate::settings::LookImageTheme;
     #[cfg(windows)]
     use crate::settings::LookBackdrop;
-    // DirectLook da yazabilir: sayfa her açılışta dosyadan okunur
-    let l = LookSettings::load();
+    // DirectLook da yazabilir: sayfa her açılışta dosyadan okunur (cached by the file's stamp, so
+    // a drawn frame or a scroll does not re-read and re-parse it)
+    let l = LookSettings::load_cached();
     let enabled = s.directlook_enabled;
     let mut v = vec![card(
         p,
         L::Eye,
         t!("DirectLook'u kullan"),
-        Some(t!("Boşluk ile önizleme. Ayrı bir program olarak çalışır: Brysk'ı yavaşlatmaz, biri kapanınca öteki etkilenmez.")),
+        Some(t!("Boşluk ile önizleme. Ayrı bir program olarak çalışır: Çanta'ı yavaşlatmaz, biri kapanınca öteki etkilenmez.")),
         switch("dl-enabled", p, enabled, move |_, cx| {
             settings::update(cx, |s| s.directlook_enabled = !enabled);
             if enabled {
@@ -2612,7 +2940,7 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         p,
         L::Monitor,
         t!("Explorer ve masaüstünde de Boşluk ile önizle"),
-        Some(t!("DirectLook arka planda çalışır ve Windows başladığında açılır (bildirim alanında simge); Brysk kapalıyken de")),
+        Some(t!("DirectLook arka planda çalışır ve Windows başladığında açılır (bildirim alanında simge); Çanta kapalıyken de")),
         switch("look-wide", p, l.look_system_wide, {
             let on = l.look_system_wide;
             move |_, cx| {
@@ -2669,7 +2997,7 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             p,
             L::AppWindow,
             t!("Bildirim alanında DirectLook simgesi"),
-            Some(t!("Brysk arka planda çalışırken gösterilmez: tek simge Brysk'ınkidir")),
+            Some(t!("Çanta arka planda çalışırken gösterilmez: tek simge Çanta'ınkidir")),
             lsw("look-tray", p, l.look_tray_icon, |s, v| s.look_tray_icon = v),
         ),
         card(
@@ -2705,41 +3033,63 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         card(p, L::List, t!("Metinde satır numaraları"), Some(if cfg!(target_os = "macos") { t!("Önizlemede Option+L") } else { t!("Önizlemede Alt+L") }), lsw("look-lines", p, l.look_text_line_numbers, |s, v| s.look_text_line_numbers = v)),
         card(p, L::TextAlignJustify, t!("Metinde sözcük kaydırma"), Some(if cfg!(target_os = "macos") { t!("Önizlemede Option+Z") } else { t!("Önizlemede Alt+Z") }), lsw("look-wrap", p, l.look_text_wrap, |s, v| s.look_text_wrap = v)),
     ]);
-    // text font and size
-    let font_label = if l.look_text_font.is_empty() { t!("Varsayılan").to_string() } else { l.look_text_font.clone() };
-    let cur_font = l.look_text_font.clone();
+    // font (moved from Appearance)
     let fonts = font_choices(cx);
+    let current_font = s.font.clone().unwrap_or_default();
+    let mut font_opts: Vec<(usize, String)> = vec![(0, t!("Varsayılan").to_string())];
+    font_opts.extend(fonts.iter().enumerate().map(|(i, f)| (i + 1, f.clone())));
+    let cur_ix = fonts.iter().position(|f| *f == current_font).map(|i| i + 1).unwrap_or(0);
+    let fonts2 = fonts.clone();
     v.push(card(
         p,
         L::Type,
-        t!("Metin yazı tipi"),
-        None,
-        select_box("look-font", p, font_label, move |_| {
-            std::iter::once(String::new())
-                .chain(fonts.iter().cloned())
-                .map(|f| {
-                    let label = if f.is_empty() { t!("Varsayılan").to_string() } else { f.clone() };
-                    let sel = f == cur_font;
-                    Choice::new(label, sel, move |_, cx| {
-                        let f = f.clone();
-                        look_update(cx, |s| s.look_text_font = f)
+        t!("Yazı tipi"),
+        Some(t!("Arayüzün yazı tipi ailesi ve metin boyutu; seçim hemen uygulanır. Kendi yazı tipi dosyanızı da ekleyebilirsiniz.")),
+        h_flex()
+            .gap_2()
+            .items_center()
+            .child(select_box("font", p, font_opts.iter().find(|(i, _)| *i == cur_ix).map(|x| x.1.clone()).unwrap_or_default(), move |_| {
+                font_opts
+                    .iter()
+                    .map(|(i, l)| {
+                        let name = if *i == 0 { None } else { fonts2.get(i - 1).cloned() };
+                        Choice::new(l.clone(), *i == cur_ix, move |_, cx| {
+                            let n = name.clone();
+                            settings::update(cx, |s| s.font = n)
+                        })
                     })
+                    .collect()
+            }))
+            // the text size (the windows' rem size follows the theme's font size)
+            .child(select_box("font-size", p, ui_size_label(s.font_size), {
+                let now = s.font_size;
+                move |_| {
+                    UI_SIZES
+                        .iter()
+                        .copied()
+                        .map(|n| Choice::new(ui_size_label(n), n == now, move |_, cx| settings::update(cx, |s| s.font_size = n)))
+                        .collect()
+                }
+            }))
+            // a font file of the user's own: registered now and again at the next start
+            .child(button("font-add", p, t!("Yazı tipi ekle…"), |window, cx| {
+                let rx = cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: false,
+                    prompt: Some(t!("Yazı tipi dosyası seç").into()),
+                });
+                cx.spawn(async move |cx| {
+                    if let Ok(Ok(Some(paths))) = rx.await
+                        && let Some(path) = paths.into_iter().next()
+                    {
+                        let _ = cx.update(|cx| crate::settings::add_custom_font(cx, &path));
+                    }
                 })
-                .collect()
-        }),
-    ));
-    let cur_size = l.look_text_font_size.round() as u32;
-    v.push(card(
-        p,
-        L::ALargeSmall,
-        t!("Metin boyutu"),
-        None,
-        select_box("look-font-size", p, format!("{cur_size} px"), move |_| {
-            [11u32, 12, 13, 14, 15, 16, 18, 20, 24]
-                .into_iter()
-                .map(|n| Choice::new(format!("{n} px"), n == cur_size, move |_, cx| look_update(cx, |s| s.look_text_font_size = n as f32)))
-                .collect()
-        }),
+                .detach();
+                let _ = window;
+            }))
+            .into_any_element(),
     ));
     // which file types DirectLook previews
     v.push(card(
@@ -2836,15 +3186,15 @@ fn advanced(p: &Palette, s: &Settings, cx: &App) -> Vec<AnyElement> {
     // (only looks: the copy is made when the switch is turned on)
     #[cfg(windows)]
     let has_dll = std::env::current_exe().is_ok_and(|e| e.with_file_name(rf_win::dialog_reg::DLL_NAME).exists());
-    // while Brysk is the default file manager: archives can be given to it too (only the
+    // while Çanta is the default file manager: archives can be given to it too (only the
     // user can pick the default app, in Windows' own page)
     #[cfg(windows)]
     let archives = dfm_on.then(|| {
         card(
             p,
             L::FileArchive,
-            t!("Arşivleri Brysk ile aç"),
-            Some(t!("Zip, 7z, rar, tar için varsayılan uygulama Windows'ta seçilir. Açılan sayfada Brysk'ı varsayılan yapın.")),
+            t!("Arşivleri Çanta ile aç"),
+            Some(t!("Zip, 7z, rar, tar için varsayılan uygulama Windows'ta seçilir. Açılan sayfada Çanta'ı varsayılan yapın.")),
             button("dfm-arch", p, t!("Varsayılan uygulamalar"), |_, _| {
                 let page = format!("ms-settings:defaultapps?registeredAppUser={}", rf_win::default_fm::APP_NAME);
                 if let Err(e) = rf_win::shell::open(std::path::Path::new(&page)) {
@@ -2873,7 +3223,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &App) -> Vec<AnyElement> {
         card(
             p,
             L::Power,
-            t!("Windows başladığında Brysk'ı aç"),
+            t!("Windows başladığında Çanta'ı aç"),
             None,
             switch("start-win", p, start_on, move |window, _| {
                 if let Ok(exe) = std::env::current_exe() {
@@ -2889,7 +3239,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &App) -> Vec<AnyElement> {
             L::PanelBottom,
             t!("Pencere kapatılınca arka planda çalışmaya devam et"),
             Some(if cfg!(target_os = "macos") {
-                crate::i18n::tx("Tüm pencereler kapanınca Brysk'ı ve HyperSearch'ü çalışır tut. Çık (⌘Q), Brysk'ı kapatır.", "Keep Brysk and HyperSearch running when all windows close. Quit (⌘Q) exits Brysk.")
+                crate::i18n::tx("Tüm pencereler kapanınca Çanta'ı ve HyperSearch'ü çalışır tut. Çık (⌘Q), Çanta'ı kapatır.", "Keep Çanta and HyperSearch running when all windows close. Quit (⌘Q) exits Çanta.")
             } else {
                 t!("Bildirim alanında bir simge kalır; yeni pencere anında açılır")
             }),
@@ -2902,7 +3252,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &App) -> Vec<AnyElement> {
             p,
             L::Bell,
             t!("Uzun işlemler bitince bildirim göster"),
-            Some(t!("Kopyalama, taşıma, sıkıştırma 10 saniyeden uzun sürdüyse ve Brysk önde değilse")),
+            Some(t!("Kopyalama, taşıma, sıkıştırma 10 saniyeden uzun sürdüyse ve Çanta önde değilse")),
             sw("notify-ops", p, s.notify_long_ops, |s, v| s.notify_long_ops = v),
         ),
         card(
@@ -2918,6 +3268,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &App) -> Vec<AnyElement> {
                     (crate::settings::TransferProgress::StatusBar, t!("Durum çubuğu").into()),
                     (crate::settings::TransferProgress::FloatingCard, t!("Yüzen kart").into()),
                     (crate::settings::TransferProgress::StatusCenter, t!("Yalnız Durum Merkezi").into()),
+                    (crate::settings::TransferProgress::Dialog, t!("Aktarım penceresi (Windows 7)").into()),
                 ],
                 |s, v| s.transfer_progress = v,
             ),
@@ -2996,7 +3347,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &App) -> Vec<AnyElement> {
             p,
             L::AppWindow,
             t!("Varsayılan dosya yöneticisi olarak ayarla"),
-            Some(t!("Klasörler ve Win+E Brysk ile açılır. Yalnızca bu kullanıcı için; istediğiniz an geri alınır.")),
+            Some(t!("Klasörler ve Win+E Çanta ile açılır. Yalnızca bu kullanıcı için; istediğiniz an geri alınır.")),
             switch("dfm", p, dfm_on, move |window, _| {
                 let exe = std::env::current_exe().map(|e| e.display().to_string()).unwrap_or_default();
                 std::thread::spawn(move || {
@@ -3013,16 +3364,16 @@ fn advanced(p: &Palette, s: &Settings, cx: &App) -> Vec<AnyElement> {
     ];
     #[cfg(windows)]
     out.extend(archives);
-    // other apps' Open / Save / folder dialogs show Brysk (needs rustyfiles_dialog.dll)
+    // other apps' Open / Save / folder dialogs show Çanta (needs rustyfiles_dialog.dll)
     #[cfg(windows)]
     out.push(card(
         p,
         L::FolderOpen,
-        t!("Aç / Kaydet pencerelerinde Brysk"),
+        t!("Aç / Kaydet pencerelerinde Çanta"),
         Some(if has_dll {
-            t!("Uygulamaların dosya açma, kaydetme ve klasör seçme pencereleri Brysk ile açılır. Pencereye kendi seçeneklerini ekleyen uygulamalarda Windows'un penceresi açılır. Açık uygulamalarda, yeniden başlatınca geçerli olur.")
+            t!("Uygulamaların dosya açma, kaydetme ve klasör seçme pencereleri Çanta ile açılır. Pencereye kendi seçeneklerini ekleyen uygulamalarda Windows'un penceresi açılır. Açık uygulamalarda, yeniden başlatınca geçerli olur.")
         } else {
-            t!("rustyfiles_dialog.dll bulunamadı: Brysk'ı kurulum betiğiyle kurun.")
+            t!("rustyfiles_dialog.dll bulunamadı: Çanta'ı kurulum betiğiyle kurun.")
         }),
         switch("dlg", p, dialogs_on, move |window, _| {
             if !has_dll && !dialogs_on {
@@ -3059,7 +3410,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &App) -> Vec<AnyElement> {
             p,
             L::ScrollText,
             t!("Günlük dosyası"),
-            Some(t!("Uyarılar ve hatalar brysk.log dosyasına yazılır (en çok 1 MB; dolunca eskisi .old olur). Bir sorunu bildirirken eklenebilir.")),
+            Some(t!("Uyarılar ve hatalar chanta.log dosyasına yazılır (en çok 1 MB; dolunca eskisi .old olur). Bir sorunu bildirirken eklenebilir.")),
             button("log-open", p, t!("Klasörde göster"), |_, cx| {
                 if let Some(path) = crate::logfile::path() {
                     crate::workspace::route_ipc(format!("{}{}", crate::workspace::SELECT_PREFIX, path.display()), cx);
@@ -3080,8 +3431,8 @@ fn open_url(url: &'static str) {
 }
 
 /// The upstream project and licence, always shown in About → Open source.
-const UPSTREAM_URL: &str = "https://github.com/gelenmedya/rustyfiles";
-const NOTICE_URL: &str = "https://github.com/rexmont/brysk/blob/macos/NOTICE";
+const UPSTREAM_URL: &str = "https://github.com/rexmont/brysk";
+const NOTICE_URL: &str = "https://github.com/pishguy/chanta/blob/main/NOTICE";
 
 /// The attribution notices travel beside LICENSE in every packaged build.
 fn bundled_notice_path() -> Option<std::path::PathBuf> {
@@ -3116,7 +3467,7 @@ fn update_card(p: &Palette, _s: &Settings) -> AnyElement {
         State::NotInstalled => crate::i18n::tx("Bu geliştirme kopyası uygulama paketi olmadan güncellenemez.", "This development copy needs its app bundle to update.").to_string(),
         State::Checking => t!("Denetleniyor…").to_string(),
         State::UpToDate => crate::i18n::tx("Uyumlu yeni bir güncelleme yok.", "No compatible updates are available.").to_string(),
-        State::Available(version) => format!("Brysk {version} — {}", crate::i18n::tx("güncelleme var", "update available")),
+        State::Available(version) => format!("Çanta {version} — {}", crate::i18n::tx("güncelleme var", "update available")),
         State::Installing => crate::i18n::tx("Güncellemeden önce etkin dosya işlemlerinin bitmesi bekleniyor.", "Waiting for active file operations before updating.").to_string(),
         State::Failed(error) => format!("{} {error}", t!("Denetlenemedi:")),
         _ => crate::i18n::tx("Güncellemeler güvenle indirilir ve uygulama içinde kurulur.", "Updates download securely and install within the app.").to_string(),
@@ -3151,7 +3502,7 @@ fn update_card(p: &Palette, s: &Settings) -> AnyElement {
         State::NotInstalled => t!("Bu kopya kurulum programıyla kurulmadı: güncellemeleri GitHub'dan indirin.").to_string(),
         State::Idle => t!("Güncellemeler GitHub'dan gelir.").to_string(),
         State::Checking => t!("Denetleniyor…").to_string(),
-        State::UpToDate => t!("Brysk güncel.").to_string(),
+        State::UpToDate => t!("Çanta güncel.").to_string(),
         State::Downloading(v, pct) => format!("{} {v} · %{pct}", t!("İndiriliyor:")),
         State::Ready(v) => format!("{} {v}. {}", t!("İndirildi:"), t!("Yeniden başlatınca uygulanır.")),
         State::Failed(e) => format!("{} {e}", t!("Denetlenemedi:")),
@@ -3245,16 +3596,16 @@ pub(crate) fn check_updates_now(cx: &mut App) {
 #[cfg(not(target_os = "macos"))]
 const REPO_URL: &str = "https://github.com/gelenmedya/rustyfiles";
 #[cfg(target_os = "macos")]
-const REPO_URL: &str = "https://github.com/rexmont/brysk";
-const SITE_URL: &str = "https://github.com/rexmont/brysk";
+const REPO_URL: &str = "https://github.com/pishguy/chanta";
+const SITE_URL: &str = "https://github.com/pishguy/chanta";
 #[cfg(not(target_os = "macos"))]
 const ISSUES_URL: &str = "https://github.com/gelenmedya/rustyfiles/issues/new";
 #[cfg(target_os = "macos")]
-const ISSUES_URL: &str = "https://github.com/rexmont/brysk/issues/new";
+const ISSUES_URL: &str = "https://github.com/pishguy/chanta/issues/new";
 #[cfg(not(target_os = "macos"))]
 const RELEASES_URL: &str = "https://github.com/gelenmedya/rustyfiles/releases";
 #[cfg(target_os = "macos")]
-const RELEASES_URL: &str = "https://github.com/rexmont/brysk/releases";
+const RELEASES_URL: &str = "https://github.com/pishguy/chanta/releases";
 
 fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
     let ver = crate::installer::version_full();
@@ -3265,9 +3616,9 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
         card(
             p,
             L::FolderOpen,
-            "Brysk",
+            "Çanta",
             Some(&version),
-            button("copy-ver", p, t!("Kopyala"), move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(format!("Brysk {ver}")))),
+            button("copy-ver", p, t!("Kopyala"), move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(format!("Çanta {ver}")))),
         ),
         update_card(p, &s),
         #[cfg(target_os = "macos")]
@@ -3299,12 +3650,12 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
             sw("beta-upd", p, s.beta_updates, |s, v| s.beta_updates = v),
         ),
         section(p, "GitHub"),
-        link_row(p, "gh-star", L::Star, t!("GitHub'da yıldız ver"), Some(t!("Brysk işinize yarıyorsa başkalarının da bulmasına yardım eder.")), |_, _| open_url(REPO_URL)),
-        link_row(p, "coffee", L::Coffee, t!("Geliştiriciye bir kahve ısmarla"), Some(t!("Brysk'ı tek başıma geliştiriyorum; her destek, devam etmeme yardım eder.")), |_, _| open_url(crate::installer::DONATE)),
+        link_row(p, "gh-star", L::Star, t!("GitHub'da yıldız ver"), Some(t!("Çanta işinize yarıyorsa başkalarının da bulmasına yardım eder.")), |_, _| open_url(REPO_URL)),
+        link_row(p, "site-dev", L::Globe, "pishguy.ir", Some(crate::i18n::tx("وب‌سایت توسعه‌دهنده", "Developer website")), |_, _| open_url("https://pishguy.ir")),
         link_row(p, "gh-issue", L::MessageSquare, t!("Hata bildir ya da öneride bulun"), None, |_, _| open_url(ISSUES_URL)),
         link_row(p, "gh-notes", L::ScrollText, t!("Sürüm notları"), None, |_, _| open_url(RELEASES_URL)),
         section(p, t!("Topluluk")),
-        link_row(p, "site", L::Globe, crate::i18n::tx("Proje sayfası", "Project page"), Some("github.com/rexmont/brysk"), |_, _| open_url(SITE_URL)),
+        link_row(p, "site", L::Globe, crate::i18n::tx("Proje sayfası", "Project page"), Some("github.com/pishguy/chanta"), |_, _| open_url(SITE_URL)),
         div()
             .px_1()
             .text_xs()
@@ -3326,10 +3677,10 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
             p,
             "upstream",
             L::Globe,
-            "rustyfiles (MIT)",
+            "brysk (MIT)",
             Some(crate::i18n::tx(
-                "Brysk'ın temeli: Özer Güzel'in rustyfiles projesi. MIT lisansı.",
-                "The upstream project Brysk is based on, by Özer Güzel. MIT licensed.",
+                "Çanta, rexmont/brysk projesinden ilham alan gelişmiş bir çatallanmaktır; o da Özer Güzel'in rustyfiles projesine dayanır. MIT lisansı.",
+                "Çanta is an enhanced fork inspired by rexmont/brysk, which in turn is based on rustyfiles by Özer Güzel. MIT licensed.",
             )),
             |_, _| open_url(UPSTREAM_URL),
         ),
@@ -3338,7 +3689,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
             "finder-replace-source",
             L::Globe,
             "finder-replace (MIT)",
-            Some(crate::i18n::tx("Finder Dock tıklama yönlendirmesi için Mikhail Khrustik'in çalışmasından Rust'a uyarlanmıştır. Tam MIT bildirimi uygulamayla gelir.", "Finder Dock-click integration adapted into Rust from Mikhail Khrustik's work. The full MIT notice is bundled with Brysk.")),
+            Some(crate::i18n::tx("Finder Dock tıklama yönlendirmesi için Mikhail Khrustik'in çalışmasından Rust'a uyarlanmıştır. Tam MIT bildirimi uygulamayla gelir.", "Finder Dock-click integration adapted into Rust from Mikhail Khrustik's work. The full MIT notice is bundled with Çanta.")),
             |_, _| open_url("https://github.com/mishamyrt/finder-replace"),
         ),
         link_row(
@@ -3367,6 +3718,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
                     ("gpui-kit", "Apache-2.0"),
                     ("objc2, block2, dispatch2", "MIT"),
                     ("core-foundation", "MIT / Apache-2.0"),
+                    ("ntfs", "MIT / Apache-2.0"),
                     ("finder-replace (Rust port)", "MIT · Mikhail Khrustik"),
                     ("Lucide icons", "ISC"),
                     ("zip, sevenz-rust2, tar, flate2, zstd", "MIT / Apache-2.0"),
@@ -3443,7 +3795,7 @@ fn pick_into(_window: &mut Window, cx: &mut App, title: &str, target: PickTarget
         let r = match kind {
             0 => pick(owner, &title, Pick::File { filters: &f(&images) }),
             1 => pick(owner, &title, Pick::File { filters: &f(&exe) }),
-            2 => pick(owner, &title, Pick::Save { filters: &f(&toml), default_name: "Brysk-ayarlar.toml" }),
+            2 => pick(owner, &title, Pick::Save { filters: &f(&toml), default_name: "Chanta-ayarlar.toml" }),
             _ => pick(owner, &title, Pick::File { filters: &f(&toml) }),
         };
         let _ = tx.send(r);

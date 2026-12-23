@@ -40,7 +40,7 @@ fn version(item: &AnyObject) -> String {
 define_class!(
     #[unsafe(super = NSObject)]
     #[thread_kind = MainThreadOnly]
-    #[name = "BryskUpdaterDelegate"]
+    #[name = "ChantaUpdaterDelegate"]
     struct Delegate;
 
     unsafe impl NSObjectProtocol for Delegate {}
@@ -167,7 +167,7 @@ pub fn set_automatic_checks(on: bool) {
     });
 }
 
-/// Called after Brysk has saved the session and all active file operations have finished.
+/// Called after Çanta has saved the session and all active file operations have finished.
 pub fn install() {
     let block = INSTALL.with(|pending| pending.borrow_mut().take());
     if let Some(block) = block {

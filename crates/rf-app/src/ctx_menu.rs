@@ -83,7 +83,14 @@ impl FolderView {
             self.show_native_menu(background, cx);
             return;
         }
-        let Some(dir) = self.current_dir() else { return };
+        // A tag (or other virtual) view has no folder of its own: its rows' folder stands in, so
+        // the item menu (tags included) still opens on a right click there.
+        let Some(dir) = self
+            .current_dir()
+            .or_else(|| self.selection_paths().first().and_then(|p| p.parent()).map(std::path::Path::to_path_buf))
+        else {
+            return;
+        };
         let items = if background { Vec::new() } else { self.selection_paths() };
         let background = background || items.is_empty();
         let me = cx.entity().downgrade();
@@ -93,8 +100,20 @@ impl FolderView {
         // Shell items in the background: QueryContextMenu can take a second with slow extensions.
         let target = if background { ShellTarget::Background(dir.clone()) } else { ShellTarget::Items(items.clone()) };
         // The user's own programs for the first selected file's type (Settings > File types): the first rows of "Open with". Their
-        // icons are read on the worker, with the shell's items: never on the UI thread.
-        let own: Vec<String> = if background { Vec::new() } else { items.first().map(|f| rf_win::openrules::programs_for(f)).unwrap_or_default() };
+        // icons are read on the worker, with the shell's items: never on the UI thread. Apps used before for that type come first.
+        let own: Vec<String> = if background {
+            Vec::new()
+        } else {
+            let mut v = items.first().map(|f| crate::settings::open_with_recent(cx, f)).unwrap_or_default();
+            if let Some(f) = items.first() {
+                for program in rf_win::openrules::programs_for(f) {
+                    if !v.contains(&program) {
+                        v.push(program);
+                    }
+                }
+            }
+            v
+        };
         let (tx, rx) = oneshot::channel();
         rf_win::sta::run(move |owner| {
             let own: Vec<OwnProgram> = own
@@ -195,11 +214,13 @@ impl FolderView {
                     cx.emit(FolderEvent::OpenInNewWindow(Location::Path(b.clone())))
                 })));
             }
+            // offered with one pane too: it opens the second pane on that folder
+            let c = target_dir.clone();
+            v.push(Item::action(t!("Diğer panelde aç"), icon(L::Columns2), act(me, move |_, _, cx| {
+                cx.emit(FolderEvent::OpenInOtherPane(Location::Path(c.clone())))
+            })));
             if self.dual {
-                let c = target_dir.clone();
-                v.push(Item::action(t!("Diğer panelde aç"), icon(L::Columns2), act(me, move |_, _, cx| {
-                    cx.emit(FolderEvent::OpenInOtherPane(Location::Path(c.clone())))
-                })));
+                v.push(Item::action(t!("Bölmeyi kapat"), icon(L::X), act(me, |_, _, cx| cx.emit(FolderEvent::ClosePane))));
             }
         }
         if has_files {
@@ -389,6 +410,27 @@ impl FolderView {
         if mp.tags {
             v.push(Item::sub(t!("Etiketler"), icon(L::Tag), tag_items(me, items, cx)));
         }
+        // the Services other apps registered (Fileee and the like): Finder's own list, run on
+        // this selection. pbs keeps them; a service that does not take these files just refuses.
+        #[cfg(target_os = "macos")]
+        {
+            let services = rf_win::services::items();
+            if !services.is_empty() {
+                let paths = items.to_vec();
+                let entries = services
+                    .into_iter()
+                    .map(|title| {
+                        let (paths, run_title) = (paths.clone(), title.clone());
+                        Item::action(title, MenuIcon::None, move |_, _| {
+                            if let Err(e) = rf_win::services::perform(&run_title, &paths) {
+                                log::warn!("service {run_title}: {e:#}");
+                            }
+                        })
+                    })
+                    .collect();
+                v.push(Item::sub(t!("Hizmetler"), icon(L::Wrench), entries));
+            }
+        }
         if mp.shelf && !all_packages {
             let shelf_items = items.to_vec();
             v.push(Item::action(t!("Rafa ekle"), icon(L::Inbox), act(me, move |_, _, cx| cx.emit(FolderEvent::AddToShelf(shelf_items.clone())))).hint("Ctrl+Shift+S"));
@@ -431,6 +473,9 @@ impl FolderView {
         if matches!(self.location(), rf_core::Location::Path(_)) {
             v.push(Item::action(t!("Tüm klasörler için varsayılan yap"), icon(L::CopyCheck), act(me, |v, _, cx| v.make_layout_default(cx))));
         }
+        if self.dual {
+            v.push(Item::action(t!("Bölmeyi kapat"), icon(L::X), act(me, |_, _, cx| cx.emit(FolderEvent::ClosePane))));
+        }
         v.push(Item::action(t!("Yenile"), icon(L::RotateCw), act(me, |v, _, cx| v.refresh(cx))).hint("Ctrl+R"));
         v.push(Item::Separator);
         // what Ctrl+Z and Ctrl+Y would do, when there is something (issue 55: Explorer's "Undo Delete")
@@ -442,7 +487,13 @@ impl FolderView {
             v.push(Item::action(redo_text(redo), icon(L::Redo2), |_, cx| crate::undo::redo(cx)).hint("Ctrl+Y"));
         }
         let fallback = Rc::new(own_new_items(me));
-        v.push(Item::Sub { label: t!("Yeni").into(), icon: icon(L::CirclePlus), items: Sub::Pending { key: "new", fallback: Some(fallback) } });
+        // A read-only volume (macOS's NTFS mount before it is mounted for writing) can take no
+        // new item: the row is there but off, rather than failing after the click.
+        if crate::folder_view::writable_dir(dir) {
+            v.push(Item::Sub { label: t!("Yeni").into(), icon: icon(L::CirclePlus), items: Sub::Pending { key: "new", fallback: Some(fallback) } });
+        } else {
+            v.push(Item::action(t!("Yeni"), icon(L::CirclePlus), |_, _| {}).enabled(false));
+        }
         v.push(Item::action(t!("Kısayol yapıştır"), icon(L::ClipboardPaste), act(me, |v, w, cx| v.paste_shortcuts(w, cx))).enabled(rf_win::clipboard::has_files()));
         let d = dir.to_path_buf();
         v.push(Item::action(t!("Kenar çubuğuna sabitle"), icon(L::Pin), act(me, move |v, _, cx| v.pin(d.clone(), cx))));
@@ -628,6 +679,12 @@ impl FolderView {
         let items = match which {
             BarMenu::New => {
                 let Some(dir) = self.current_dir() else { return };
+                // nothing new can be made on a read-only volume (macOS's NTFS mount): say why
+                if !crate::folder_view::writable_dir(&dir) {
+                    let items = vec![Item::action(t!("Yeni"), icon(L::CirclePlus), |_, _| {}).enabled(false)];
+                    fluent_menu::show(Menu { quick: Vec::new(), items }, pos, window, cx);
+                    return;
+                }
                 let view = fluent_menu::show(Menu { quick: Vec::new(), items: own_new_items(&me) }, pos, window, cx);
                 // the shell's templates (Word, Excel…) join as soon as the shell answers
                 let (tx, rx) = oneshot::channel();
@@ -720,7 +777,7 @@ fn own_new_items(me: &Me) -> Vec<Item> {
 
 fn tag_items(me: &Me, items: &[PathBuf], cx: &App) -> Vec<Item> {
     let store = &cx.global::<crate::tags::Tags>().0;
-    store
+    let mut v: Vec<Item> = store
         .defs
         .iter()
         .map(|d| {
@@ -733,7 +790,14 @@ fn tag_items(me: &Me, items: &[PathBuf], cx: &App) -> Vec<Item> {
             }))
             .checked(all)
         })
-        .collect()
+        .collect();
+    // at the end: make a tag and put it on what was right-clicked
+    v.push(Item::Separator);
+    let paths = items.to_vec();
+    v.push(Item::action(t!("Yeni etiket"), MenuIcon::Lucide(L::Plus), act(me, move |_, w, cx| {
+        crate::settings_view::new_tag_dialog_for(paths.clone(), w, cx);
+    })));
+    v
 }
 
 /// Default archive name for `items`: the item's name (one) or the folder's name (several).
@@ -781,24 +845,31 @@ fn create_archive_dialog(items: Vec<PathBuf>, window: &mut Window, cx: &mut App)
         formats.push(("RAR", None));
     }
     let choices = vec![
-        Choice { label: t!("Biçim").into(), options: formats.iter().map(|(n, _)| SharedString::from(*n)).collect(), selected: format.clone() },
+        Choice { label: t!("Biçim").into(), options: formats.iter().map(|(n, _)| SharedString::from(*n)).collect(), selected: format.clone(), visible: None },
         Choice {
             label: t!("Sıkıştırma düzeyi").into(),
             options: vec![t!("Yok").into(), t!("Hızlı").into(), t!("Normal").into(), t!("En yüksek").into()],
             selected: level.clone(),
+            visible: None,
         },
         // ZIP: AES-256; 7z: AES-256 with encrypted names
-        Choice { label: t!("Parola").into(), options: vec![t!("Yok").into(), t!("Parola koy…").into()], selected: protect.clone() },
+        Choice { label: t!("Parola").into(), options: vec![t!("Yok").into(), t!("Parola koy…").into()], selected: protect.clone(), visible: None },
         // (parts as 7-Zip names them: name.zip.001, .002, ...)
         Choice {
             label: t!("Parçalara böl").into(),
             options: std::iter::once(SharedString::from(t!("Yok"))).chain(SPLIT_SIZES.iter().map(|(n, _)| SharedString::from(*n))).collect(),
             selected: split.clone(),
+            visible: None,
         },
+        // the dictionary is a 7z setting: the row appears only while 7z is the chosen format (index 1)
         Choice {
             label: t!("Sözlük boyutu (7z)").into(),
             options: std::iter::once(SharedString::from(t!("Otomatik"))).chain(DICT_SIZES.iter().map(|(n, _)| SharedString::from(*n))).collect(),
             selected: dict.clone(),
+            visible: Some(Rc::new({
+                let format = format.clone();
+                move || format.get() == 1
+            })),
         },
     ];
     let create = Button::new(t!("Oluştur"), Kind::Primary, move |name, window, cx| {
@@ -860,7 +931,7 @@ fn create_archive_dialog(items: Vec<PathBuf>, window: &mut Window, cx: &mut App)
 }
 
 /// "Split into parts" sizes: e-mail attachments, a CD, FAT32's file limit (4 GB less 1 MB).
-const SPLIT_SIZES: &[(&str, u64)] = &[("25 MB", 25 << 20), ("100 MB", 100 << 20), ("700 MB", 700 << 20), ("1 GB", 1 << 30), ("4 GB", (4 << 30) - (1 << 20))];
+const SPLIT_SIZES: &[(&str, u64)] = &[("25 MB", 25 << 20), ("100 MB", 100 << 20), ("700 MB", 700 << 20), ("1 GB", 1 << 30), ("2 GB", 2 << 30), ("4 GB", (4 << 30) - (1 << 20))];
 const DICT_SIZES: &[(&str, u64)] = &[("1 MB", 1 << 20), ("16 MB", 16 << 20), ("64 MB", 64 << 20), ("256 MB", 256 << 20)];
 
 type Finish = Rc<dyn Fn(&mut App, String)>;
@@ -978,7 +1049,7 @@ fn split_shell_items(me: &Me, session: u64, shell: Vec<ShellItem>, background: b
 
     let open_with = match open_with {
         Some(v) => Pending::Ready(Rc::new(to_items(me, session, &tidy(v), cx))),
-        None => Pending::Ready(Rc::new(vec![Item::action(t!("Başka bir uygulama seç"), icon(L::LayoutGrid), act(me, |v, _, _| v.open_with()))])),
+        None => Pending::Ready(Rc::new(vec![Item::action(t!("Başka bir uygulama seç"), icon(L::LayoutGrid), act(me, |v, _, cx| v.open_with(cx)))])),
     };
     let new = match new.filter(|_| background) {
         Some(v) => {

@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   release:
-    # Brysk publishes signed macOS DMGs; this inherited job belongs to the Windows upstream.
+    # Çanta publishes signed macOS DMGs; this inherited job belongs to the Windows upstream.
     if: github.repository == 'gelenmedya/rustyfiles'
     runs-on: windows-latest
     steps:

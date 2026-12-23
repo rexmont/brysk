@@ -85,6 +85,132 @@ pub fn maximize(hwnd: HWND) {
     w.setFrame_display(screen.visibleFrame(), true);
 }
 
+/// Shows or hides the macOS traffic-light buttons (close, minimize, zoom). The Windows 7
+/// Aero chrome hides them and draws its own caption buttons on the glass header.
+pub fn set_traffic_lights_visible(hwnd: HWND, visible: bool) {
+    let Some(w) = window(hwnd) else { return };
+    for which in [
+        objc2_app_kit::NSWindowButton::CloseButton,
+        objc2_app_kit::NSWindowButton::MiniaturizeButton,
+        objc2_app_kit::NSWindowButton::ZoomButton,
+    ] {
+        if let Some(button) = w.standardWindowButton(which) {
+            button.setHidden(!visible);
+        }
+    }
+}
+
+/// Rounds the window's content (a clear glass window); `0.0` takes the mask off again.
+pub fn set_content_corner_radius(hwnd: HWND, radius: f64) {
+    let Some(w) = window(hwnd) else { return };
+    let Some(view) = w.contentView() else { return };
+    use objc2::runtime::AnyObject;
+    unsafe {
+        let view: &AnyObject = &view;
+        let _: () = objc2::msg_send![view, setWantsLayer: true];
+        let layer: *mut AnyObject = objc2::msg_send![view, layer];
+        if !layer.is_null() {
+            let _: () = objc2::msg_send![layer, setCornerRadius: radius];
+            let _: () = objc2::msg_send![layer, setMasksToBounds: radius > 0.0];
+        }
+    }
+    w.invalidateShadow();
+}
+
+/// The window's titlebar separator (macOS 11+): `0` is none, for a custom glass header.
+pub fn set_titlebar_separator(hwnd: HWND, separator: bool) {
+    let Some(w) = window(hwnd) else { return };
+    use objc2::runtime::AnyObject;
+    unsafe {
+        let w: &AnyObject = &w;
+        // NSWindowTitlebarSeparatorStyle: 0 = automatic, 1 = none, 2 = line, 3 = shadow
+        let style: isize = if separator { 0 } else { 1 };
+        let _: () = objc2::msg_send![w, setTitlebarSeparatorStyle: style];
+    }
+}
+
+/// Sets how strongly the window's behind-window material is blurred (the Aero glass): the
+/// radius of the backdrop layer's Gaussian blur, which the system material sets (30) and does
+/// not expose. `0` leaves no blur at all. The view GPUI adds for a blurred background is found
+/// under the content view.
+///
+/// Says whether a filter was found and set: the backdrop layer appears only once the window has
+/// drawn, so an early call tunes nothing and the caller tries again.
+pub fn set_backdrop_blur(hwnd: HWND, radius: f64) -> bool {
+    use objc2::runtime::AnyObject;
+    let Some(w) = window(hwnd) else { return false };
+    let Some(view) = w.contentView() else { return false };
+
+    unsafe fn find_effect_view(view: *mut AnyObject, depth: usize) -> Option<*mut AnyObject> {
+        if depth > 8 {
+            return None;
+        }
+        let is_effect: bool = objc2::msg_send![view, isKindOfClass: objc2::class!(NSVisualEffectView)];
+        if is_effect {
+            return Some(view);
+        }
+        let subviews: *mut AnyObject = objc2::msg_send![view, subviews];
+        if subviews.is_null() {
+            return None;
+        }
+        let count: usize = objc2::msg_send![subviews, count];
+        for i in 0..count {
+            let sub: *mut AnyObject = objc2::msg_send![subviews, objectAtIndex: i];
+            if let Some(found) = find_effect_view(sub, depth + 1) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    unsafe fn tune_filters(layer: *mut AnyObject, radius: f64, key_path: &objc2_foundation::NSString) -> usize {
+        let mut tuned = 0;
+        if layer.is_null() {
+            return tuned;
+        }
+        let filters: *mut AnyObject = objc2::msg_send![layer, filters];
+        if !filters.is_null() {
+            let count: usize = objc2::msg_send![filters, count];
+            for i in 0..count {
+                let filter: *mut AnyObject = objc2::msg_send![filters, objectAtIndex: i];
+                let description: *mut AnyObject = objc2::msg_send![filter, description];
+                let blur = objc2_foundation::NSString::from_str("gaussianBlur");
+                let hit: bool = objc2::msg_send![description, containsString: &*blur];
+                if hit {
+                    // through the layer's key path (not the filter alone): that is what marks
+                    // the backdrop dirty, and KVC takes an object, so the radius is an NSNumber
+                    let number: *mut AnyObject = objc2::msg_send![objc2::class!(NSNumber), numberWithDouble: radius];
+                    let _: () = objc2::msg_send![layer, setValue: number forKeyPath: &*key_path];
+                    let _: () = objc2::msg_send![layer, setNeedsDisplay];
+                    tuned += 1;
+                }
+            }
+        }
+        let sublayers: *mut AnyObject = objc2::msg_send![layer, sublayers];
+        if !sublayers.is_null() {
+            let count: usize = objc2::msg_send![sublayers, count];
+            for i in 0..count {
+                tuned += tune_filters(objc2::msg_send![sublayers, objectAtIndex: i], radius, key_path);
+            }
+        }
+        tuned
+    }
+
+    let key = objc2_foundation::NSString::from_str("filters.gaussianBlur.inputRadius");
+    unsafe {
+        let view: &AnyObject = &view;
+        let view = std::ptr::from_ref(view).cast_mut();
+        let Some(effect) = find_effect_view(view, 0) else {
+            log::debug!("backdrop blur: no effect view under the content view");
+            return false;
+        };
+        let layer: *mut AnyObject = objc2::msg_send![effect, layer];
+        let tuned = tune_filters(layer, radius, &key);
+        log::debug!("backdrop blur: radius {radius}, {tuned} filter(s) tuned");
+        tuned > 0
+    }
+}
+
 pub fn set_min_size(hwnd: HWND, size: Option<(u16, u16)>) {
     static SAVED: OnceLock<Mutex<Vec<(HWND, NSSize)>>> = OnceLock::new();
     let saved = SAVED.get_or_init(|| Mutex::new(Vec::new()));
@@ -148,7 +274,7 @@ pub fn bring_to_front(hwnd: HWND) {
 
 pub fn bring_to_front_quietly(hwnd: HWND) {
     // `orderFrontRegardless` is the one ordering that also works for a window of an app that
-    // is not active (DirectLook's preview over Brysk): it comes forward without taking the
+    // is not active (DirectLook's preview over Çanta): it comes forward without taking the
     // keyboard, which stays in the file list so the arrow keys keep stepping the selection.
     if let Some(w) = window(hwnd) {
         w.orderFrontRegardless();

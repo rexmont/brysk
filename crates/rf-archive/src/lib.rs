@@ -52,12 +52,14 @@ mod edit;
 mod iso;
 mod own;
 mod parwrite;
+mod policy;
 mod rar;
 mod volume;
 mod winrar;
 mod zipwrite;
 
 pub use edit::{EditStats, add, create_dir, delete, is_editable, rename};
+pub use policy::{ExtractionError, ExtractionPolicy, LimitTracker};
 pub use volume::volume_set;
 pub use winrar::{compress_rar, rar_exe};
 use volume::{open_source, source_len};
@@ -117,6 +119,10 @@ pub struct Options {
     /// it); empty = everything. Zip, 7z and RAR skip the other members without decoding them
     /// where the format allows; other formats read past them.
     pub only: Vec<String>,
+    /// Security limits enforced during extraction. Defaults are applied when `Default` is used.
+    pub policy: ExtractionPolicy,
+    /// Nesting depth of this extraction (0 = top-level archive). Used with `policy.max_nesting_depth`.
+    pub nesting_depth: u32,
 }
 
 /// The `Options::only` matcher.
@@ -835,6 +841,9 @@ struct Extractor<'a> {
     /// Set when reading from the archive (not writing to disk) failed.
     read_failed: bool,
     only: Only,
+    limits: LimitTracker,
+    current_entry_written: u64,
+    current_entry_name: String,
 }
 
 impl<'a> Extractor<'a> {
@@ -844,6 +853,7 @@ impl<'a> Extractor<'a> {
         packed: Option<Rc<Cell<u64>>>,
         progress: &'a mut dyn FnMut(Progress),
         cancelled: &'a dyn Fn() -> bool,
+        policy: ExtractionPolicy,
     ) -> Self {
         Extractor {
             dest,
@@ -857,6 +867,9 @@ impl<'a> Extractor<'a> {
             last_emit: 0,
             read_failed: false,
             only: Only::default(),
+            limits: LimitTracker::new(policy),
+            current_entry_written: 0,
+            current_entry_name: String::new(),
         }
     }
 
@@ -877,11 +890,45 @@ impl<'a> Extractor<'a> {
         if (self.cancelled)() { Err(Cancelled.into()) } else { Ok(()) }
     }
 
+    fn check_limits(&self) -> Result<()> {
+        self.limits.check_timeout()?;
+        if let Some(packed) = &self.packed {
+            let c = packed.get();
+            if c > 0 {
+                self.limits.policy().validate_compression_ratio(c, self.limits.total_written().saturating_add(self.current_entry_written), "archive")?;
+            }
+        }
+        Ok(())
+    }
+
+    fn begin_entry(&mut self, name: &str, declared_size: Option<u64>, is_dir: bool) -> Result<()> {
+        self.check_cancel()?;
+        self.limits.check_timeout()?;
+        self.limits.begin_entry(declared_size, name)?;
+        self.current_entry_written = 0;
+        self.current_entry_name = name.to_string();
+        if is_dir {
+            self.stats.dirs += 0; // counted by caller
+        }
+        Ok(())
+    }
+
+    fn record_written(&mut self, n: u64) -> Result<()> {
+        let name = self.current_entry_name.clone();
+        let entry_total = self.current_entry_written;
+        self.limits.record_bytes(n, entry_total, &name)?;
+        self.current_entry_written = self.current_entry_written.saturating_add(n);
+        self.done += n;
+        Ok(())
+    }
+
     fn dir(&mut self, rel: &Path, display: &str) -> Result<()> {
         self.check_cancel()?;
+        self.check_limits()?;
         if !self.only.wants(rel) {
             return Ok(());
         }
+        self.limits.begin_entry(Some(0), display)?;
         let target = safe_destination(self.dest, rel)?;
         if let Ok(md) = fs::symlink_metadata(&target) {
             anyhow::ensure!(md.is_dir() && !md.file_type().is_symlink(), "Güvensiz arşiv yolu: {}", target.display());
@@ -898,11 +945,30 @@ impl<'a> Extractor<'a> {
 
     fn file_mode(&mut self, rel: &Path, display: &str, r: &mut dyn Read, mtime: Option<SystemTime>, mode: Option<u32>) -> Result<()> {
         self.check_cancel()?;
+        self.check_limits()?;
         if !self.only.wants(rel) {
             // read past it: some readers (solid 7z) expect each member to be consumed
-            io::copy(r, &mut io::sink()).with_context(|| format!("Arşiv girdisi okunamadı: {display}"))?;
+            // but still enforce global limits while draining untrusted input
+            self.begin_entry(display, None, false)?;
+            let mut sink = io::sink();
+            loop {
+                self.check_cancel()?;
+                if self.current_entry_written % (1024 * 1024) == 0 { self.limits.check_timeout()?; }
+                let k = match r.read(&mut self.buf) {
+                    Ok(0) => break,
+                    Ok(k) => k,
+                    Err(e) => { self.read_failed = true; return Err(anyhow::Error::new(e).context(format!("Arşiv girdisi okunamadı: {display}"))); }
+                };
+                // count drained bytes against limits to stop bombs hidden in unselected entries
+                self.record_written(k as u64)?;
+                // discard
+                let _ = Write::write(&mut sink, &self.buf[..k]);
+                self.emit(display, false);
+            }
             return Ok(());
         }
+        // preflight per-entry limit using declared total when known (total is per-archive; we use policy only)
+        self.begin_entry(display, None, false)?;
         let wanted = safe_destination(self.dest, rel)?;
         if let Some(parent) = wanted.parent() {
             fs::create_dir_all(parent).with_context(|| format!("Klasör oluşturulamadı: {}", parent.display()))?;
@@ -925,6 +991,7 @@ impl<'a> Extractor<'a> {
             let mut n = 0u64;
             loop {
                 self.check_cancel()?;
+                if n % (1024 * 1024) < CHUNK as u64 { self.limits.check_timeout()?; }
                 let k = match r.read(&mut self.buf) {
                     Ok(k) => k,
                     Err(e) => {
@@ -937,7 +1004,7 @@ impl<'a> Extractor<'a> {
                 }
                 w.write_all(&self.buf[..k]).with_context(|| format!("Yazılamadı: {}", target.display()))?;
                 n += k as u64;
-                self.done += k as u64;
+                self.record_written(k as u64)?;
                 self.emit(display, false);
             }
             w.flush()?;
@@ -993,6 +1060,19 @@ pub fn extract_with(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<ExtractStats> {
     let kind = kind_of(archive).with_context(|| format!("Desteklenmeyen arşiv türü: {}", archive.display()))?;
+    let archive_size = source_len(archive).unwrap_or_else(|_| fs::metadata(archive).map(|m| m.len()).unwrap_or(0));
+    opts.policy.validate_archive_size(archive_size)?;
+    if opts.nesting_depth > opts.policy.max_nesting_depth {
+        return Err(ExtractionError::NestingTooDeep { depth: opts.nesting_depth, limit: opts.policy.max_nesting_depth }.into());
+    }
+    // Preflight metadata inspection when available (does not trust metadata alone; runtime limits still enforced).
+    // Skip tar/single-stream formats: listing them requires full decompression.
+    let can_inspect_cheaply = matches!(kind, Kind::Zip | Kind::SevenZ | Kind::Rar | Kind::Iso);
+    if can_inspect_cheaply {
+        if let Ok(entries) = list_with(archive, opts) {
+            policy::inspect_metadata(&opts.policy, archive_size, &entries)?;
+        }
+    }
     fs::create_dir_all(dest_dir).with_context(|| format!("Klasör oluşturulamadı: {}", dest_dir.display()))?;
     match kind {
         Kind::Zip => extract_zip(archive, dest_dir, opts, progress, cancelled),
@@ -1000,7 +1080,7 @@ pub fn extract_with(
         Kind::Rar => rar::extract(archive, dest_dir, opts, progress, cancelled),
         Kind::Iso => iso::extract(archive, dest_dir, opts, progress, cancelled),
         k if is_tar(k) => extract_tar(k, archive, dest_dir, opts, progress, cancelled),
-        k => extract_single(k, archive, dest_dir, progress, cancelled),
+        k => extract_single(k, archive, dest_dir, opts, progress, cancelled),
     }
 }
 
@@ -1016,27 +1096,35 @@ fn extract_zip(
         if a.needs_password() {
             a.verify_password().map_err(own::map_err)?;
         }
-        return own::extract(a, dest, &Only::new(&opts.only), progress, cancelled);
+        return own::extract(a, dest, &Only::new(&opts.only), progress, cancelled, opts.policy.clone());
     }
     let mut za = zip::ZipArchive::new(BufReader::new(open_source(archive)?)).context("Zip dosyası okunamadı")?;
     // Validate every name first so a hostile archive writes nothing at all.
+    opts.policy.validate_entry_count(za.len() as u64)?;
     let mut total = 0u64;
     let mut first_encrypted = None;
     for i in 0..za.len() {
         let f = za.by_index_raw(i).context("Zip girdisi okunamadı")?;
-        sanitize(&names::entry_name(f.name_raw(), f.name().context("Zip girdi adı çözülemedi")?))?;
+        let name = names::entry_name(f.name_raw(), f.name().context("Zip girdi adı çözülemedi")?).into_owned();
+        sanitize(&name)?;
+        if !f.is_dir() {
+            opts.policy.validate_single_declared_size(f.size(), &name)?;
+            let packed = f.compressed_size();
+            if packed > 0 { opts.policy.validate_compression_ratio(packed, f.size(), &name)?; }
+            total = total.saturating_add(f.size());
+        }
         if f.encrypted() && !f.is_dir() && first_encrypted.is_none() {
             first_encrypted = Some(i);
         }
-        total += f.size();
     }
+    opts.policy.validate_total_declared_size(total)?;
     let pw = opts.pw().map(|p| p.as_bytes());
     if let Some(i) = first_encrypted {
         // Up-front password probe: opening the entry verifies the password check value.
         let Some(pw) = pw else { return Err(PasswordError::Required.into()) };
         zip_open(&mut za, i, Some(pw))?;
     }
-    let mut ex = Extractor::new(dest, total, None, progress, cancelled).only(Only::new(&opts.only));
+    let mut ex = Extractor::new(dest, total, None, progress, cancelled, opts.policy.clone()).only(Only::new(&opts.only));
     let mut links = Vec::new();
     for i in 0..za.len() {
         let mut f = zip_open(&mut za, i, pw)?;
@@ -1132,7 +1220,7 @@ fn extract_7z(
         if a.needs_password() {
             a.verify_password().map_err(own::map_err)?;
         }
-        return own::extract(a, dest, &Only::new(&opts.only), progress, cancelled);
+        return own::extract(a, dest, &Only::new(&opts.only), progress, cancelled, opts.policy.clone());
     }
     let ar = open_7z_archive(archive, opts)?;
     let encrypted = sz_is_encrypted(&ar);
@@ -1140,14 +1228,18 @@ fn extract_7z(
         return Err(PasswordError::Required.into());
     }
     let mut reader = sevenz_rust2::ArchiveReader::from_archive(ar, open_source(archive)?, sz_password(opts));
+    opts.policy.validate_entry_count(reader.archive().files.iter().filter(|e| !e.is_anti_item).count() as u64)?;
     let mut total = 0u64;
     for e in &reader.archive().files {
         sanitize(&e.name)?;
         if !e.is_directory {
-            total += e.size;
+            opts.policy.validate_single_declared_size(e.size, &e.name)?;
+            if e.compressed_size > 0 { opts.policy.validate_compression_ratio(e.compressed_size, e.size, &e.name)?; }
+            total = total.saturating_add(e.size);
         }
     }
-    let mut ex = Extractor::new(dest, total, None, progress, cancelled).only(Only::new(&opts.only));
+    opts.policy.validate_total_declared_size(total)?;
+    let mut ex = Extractor::new(dest, total, None, progress, cancelled, opts.policy.clone()).only(Only::new(&opts.only));
     let mut links = Vec::new();
     let mut failure: Option<anyhow::Error> = None;
     let res = reader.for_each_entries(|e, r| {
@@ -1200,7 +1292,7 @@ fn extract_tar(
 ) -> Result<ExtractStats> {
     let total = source_len(archive)?;
     let counter = Rc::new(Cell::new(0u64));
-    let mut ex = Extractor::new(dest, total, Some(counter.clone()), progress, cancelled).only(Only::new(&opts.only));
+    let mut ex = Extractor::new(dest, total, Some(counter.clone()), progress, cancelled, opts.policy.clone()).only(Only::new(&opts.only));
     let mut ar = tar::Archive::new(open_stream(kind, archive, counter)?);
     // small files are written by a pool while the stream keeps decoding (see parwrite)
     let mut links = Vec::new();
@@ -1225,11 +1317,15 @@ fn extract_tar(
                 }
                 if size <= parwrite::SMALL {
                     ex.check_cancel()?;
+                    ex.limits.check_timeout()?;
+                    ex.limits.begin_entry(Some(size), &name)?;
                     let mut data = Vec::with_capacity(size as usize);
                     if let Err(err) = e.read_to_end(&mut data) {
                         ex.read_failed = true;
                         return Err(anyhow::Error::new(err).context(format!("Arşiv girdisi okunamadı: {name}")));
                     }
+                    // enforce actual decompressed size/count limits before writing
+                    ex.limits.record_bytes(data.len() as u64, 0, &name)?;
                     ex.emit(&name, false);
                     pw.submit_mode(safe_destination(dest, &rel)?, data, mt, e.header().mode().ok())?;
                 } else {
@@ -1268,13 +1364,15 @@ fn extract_single(
     kind: Kind,
     archive: &Path,
     dest: &Path,
+    opts: &Options,
     progress: &mut dyn FnMut(Progress),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<ExtractStats> {
     let meta = fs::metadata(archive)?;
     let counter = Rc::new(Cell::new(0u64));
-    let mut ex = Extractor::new(dest, source_len(archive)?, Some(counter.clone()), progress, cancelled);
-    let mut s = open_stream(kind, archive, counter)?;
+    let compressed = source_len(archive)?;
+    let mut ex = Extractor::new(dest, compressed, Some(counter.clone()), progress, cancelled, opts.policy.clone());
+    let mut s = open_stream(kind, archive, counter.clone())?;
     let name = single_name(archive);
     let rel = sanitize(&name)?.context("Geçersiz dosya adı")?;
     ex.file(&rel, &name, &mut s, meta.modified().ok())?;

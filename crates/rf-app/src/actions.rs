@@ -1,7 +1,7 @@
 use gpui_kit::*;
 
 gpui_kit::actions!(
-    Brysk,
+    Chanta,
     [
         GoBack,
         GoForward,
@@ -69,6 +69,7 @@ gpui_kit::actions!(
         TogglePreview,
         ToggleSidebar,
         ToggleDualPane,
+        ToggleTerminal,
         SwitchPane,
         ToggleCommandPalette,
         GoSettings,
@@ -129,7 +130,7 @@ pub fn bind_user(cx: &mut App) {
     let map = cx.global::<crate::settings::Settings>().keybindings.clone();
     let mut bindings = Vec::new();
     for (keys, action) in map {
-        let name = if action.contains("::") { action.clone() } else { format!("Brysk::{action}") };
+        let name = if action.contains("::") { action.clone() } else { format!("Chanta::{action}") };
         match cx.build_action(&name, None) {
             Ok(a) => match KeyBinding::load(&keys, a, None, false, None, cx) {
                 Ok(b) => bindings.push(b),
@@ -177,6 +178,9 @@ pub fn bind(cx: &mut App) {
             KeyBinding::new("cmd-shift-.", ToggleHidden, None),
             KeyBinding::new("cmd-[", GoBack, None),
             KeyBinding::new("cmd-]", GoForward, None),
+            // Finder's Back/Forward: Command+Left / Command+Right
+            KeyBinding::new("cmd-left", GoBack, None),
+            KeyBinding::new("cmd-right", GoForward, None),
             KeyBinding::new("cmd-up", GoUp, None),
             KeyBinding::new("cmd-shift-h", GoHome, None),
             KeyBinding::new("cmd-shift-g", GoToFolder, None),
@@ -201,7 +205,7 @@ pub fn bind(cx: &mut App) {
             KeyBinding::new("cmd-enter", OpenInNewWindow, f),
             KeyBinding::new("cmd-alt-enter", OpenInNewWindow, f),
             // The rest of the menu hints (shortcuts::hint) name these.
-            KeyBinding::new("cmd-alt-d", ToggleDualPane, None),
+            // (Ctrl+Shift+D, bound for both platforms below: Cmd+Option+D is macOS' own Dock shortcut)
             KeyBinding::new("cmd-shift-w", CloseActivePane, None),
             KeyBinding::new("cmd-alt-c", CopyPath, f),
             KeyBinding::new("cmd-shift-c", CopyPathQuoted, f),
@@ -236,10 +240,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("backspace", GoBack, f),
         KeyBinding::new("f5", Refresh, None),
         KeyBinding::new("ctrl-r", Refresh, None),
-        #[cfg(not(target_os = "macos"))]
         KeyBinding::new("enter", OpenSelected, f),
-        #[cfg(target_os = "macos")]
-        KeyBinding::new("enter", RenameItem, f),
         KeyBinding::new("down", SelectNext, f),
         KeyBinding::new("up", SelectPrev, f),
         KeyBinding::new("home", SelectFirst, f),
@@ -279,6 +280,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-alt-c", CopyPathQuoted, f),
         KeyBinding::new("ctrl-alt-t", ToggleTheme, None),
         KeyBinding::new("ctrl-shift-d", ToggleDualPane, None),
+        // Ctrl+` opens the terminal panel under the list (the shortcut of most editors)
+        KeyBinding::new("ctrl-`", ToggleTerminal, None),
         KeyBinding::new("f6", SwitchPane, None),
         KeyBinding::new("ctrl-shift-p", ToggleCommandPalette, None),
         KeyBinding::new("ctrl-alt-shift-r", RestartApp, None),

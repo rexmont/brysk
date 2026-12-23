@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/rf-core", "crates/rf-win", "crates/rf-mac", "crates/rf-app", "crates/rf-archive", "crates/rf-dialog", "crates/rf-shellguard", "crates/rf-player", "crates/rustdecoder", "crates/gpui-windows-shim", "tools/gpustress"]
+members = ["crates/rf-core", "crates/rf-win", "crates/rf-mac", "crates/rf-app", "crates/rf-archive", "crates/rf-dialog", "crates/rf-shellguard", "crates/rf-player", "crates/rustdecoder", "crates/gpui-windows-shim", "tools/gpustress", "crates/rf-bench"]
 
 # macOS fork: plain `cargo build` / `cargo test` must not try to compile the Windows-only
 # crates (rf-win is the façade and builds on both; its Windows modules are cfg-gated).
@@ -16,7 +16,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.1.2"
+version = "0.2.2"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -209,3 +209,5 @@ incremental = true
 [patch.crates-io]
 # our fork of GPUI's Windows layer (GPU/CPU hot-swap renderer), see its FORK.md
 gpui-pre-windows = { git = "https://github.com/gelenmedya/gpui-pre-windows", rev = "77cdc99a4883d698e29bd5fd227c4fe094fe0414" }
+# our macOS drag promotion patch (Cmd+Tab / press-and-hold file drags), see vendor/gpui-pre/FORK.md
+gpui-pre = { path = "vendor/gpui-pre" }

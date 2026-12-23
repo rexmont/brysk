@@ -6,7 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "brysk-finder-agent"
+name = "chanta-finder-agent"
 path = "src/bin/finder_agent.rs"
 
 # The macOS platform layer; rf-win re-exports it on macOS, so `rf-app` keeps saying rf_win::.
@@ -31,6 +31,7 @@ crc32fast.workspace = true
 zip = { version = "9.3", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64", "aes-crypto"] }
 resvg = { version = "0.46", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 kamadak-exif = "0.6"
+plist = "1"
 psd = "0.3"
 roxmltree = "0.20"
 encoding_rs = "0.8"

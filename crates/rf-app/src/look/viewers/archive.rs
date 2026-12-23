@@ -1,5 +1,5 @@
 //! Arşiv görüntüleyici: içeriği ağaç olarak (klasörler açılır/kapanır), özet satırı
-//! ("ZIP arşivi, N klasör ve M dosya"), sıkıştırılmış/açılmış boyut; "Brysk'ta aç" Diğer'de.
+//! ("ZIP arşivi, N klasör ve M dosya"), sıkıştırılmış/açılmış boyut; "Çanta'ta aç" Diğer'de.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -44,13 +44,13 @@ impl Viewer for ArchiveViewer {
         self.view.as_ref().map_or_else(|| div().into_any_element(), |v| v.clone().into_any_element())
     }
     fn more_menu(&self) -> Vec<MoreItem> {
-        // DirectLook ayrı süreç: çıkarma Brysk'ın işlem merkezinde yapılır, arşiv oraya gönderilir.
+        // DirectLook ayrı süreç: çıkarma Çanta'ın işlem merkezinde yapılır, arşiv oraya gönderilir.
         let path = self.path.clone();
         vec![MoreItem {
-            label: t!("Brysk'ta aç").into(),
+            label: t!("Çanta'ta aç").into(),
             action: Rc::new(move |_, cx: &mut App| {
                 crate::look::LookManager::close(cx);
-                open_in_brysk(path.clone());
+                open_in_chanta(path.clone());
             }),
         }]
     }
@@ -59,9 +59,9 @@ impl Viewer for ArchiveViewer {
     }
 }
 
-/// Brysk'a gidecek ileti ve (çalışmıyorsa) başlatma argümanı: klasör gibi gezilebilen arşiv
+/// Çanta'a gidecek ileti ve (çalışmıyorsa) başlatma argümanı: klasör gibi gezilebilen arşiv
 /// kendisi açılır, ötekiler (.gz gibi) klasöründe seçili gösterilir.
-pub fn brysk_launch(path: &Path) -> (String, String) {
+pub fn chanta_launch(path: &Path) -> (String, String) {
     let p = path.display().to_string();
     if crate::archive_view::is_browsable(path) {
         (p.clone(), p)
@@ -70,9 +70,9 @@ pub fn brysk_launch(path: &Path) -> (String, String) {
     }
 }
 
-fn open_in_brysk(path: PathBuf) {
+fn open_in_chanta(path: PathBuf) {
     std::thread::spawn(move || {
-        let (msg, arg) = brysk_launch(&path);
+        let (msg, arg) = chanta_launch(&path);
         rf_win::look::win::allow_any_foreground();
         if rf_win::single_instance::send_to(&rf_win::single_instance::instance_name(), &msg) {
             return;
@@ -81,7 +81,7 @@ fn open_in_brysk(path: PathBuf) {
         match exe {
             Ok(exe) if exe.exists() => {
                 if let Err(e) = std::process::Command::new(exe).arg(arg).spawn() {
-                    log::warn!("Brysk başlatılamadı: {e}");
+                    log::warn!("Çanta başlatılamadı: {e}");
                 }
             }
             _ => log::warn!("rustyfiles.exe bulunamadı"),
@@ -385,17 +385,17 @@ impl Render for ArchiveView {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_tree, rows, brysk_launch};
+    use super::{build_tree, rows, chanta_launch};
 
     #[test]
-    fn archives_open_in_brysk_as_folder_or_selected() {
+    fn archives_open_in_chanta_as_folder_or_selected() {
         let zip = std::path::Path::new(r"C:\a b\x.zip");
-        assert_eq!(brysk_launch(zip), (r"C:\a b\x.zip".to_string(), r"C:\a b\x.zip".to_string()));
+        assert_eq!(chanta_launch(zip), (r"C:\a b\x.zip".to_string(), r"C:\a b\x.zip".to_string()));
         let gz = std::path::Path::new(r"C:\a\log.gz");
-        let (msg, arg) = brysk_launch(gz);
+        let (msg, arg) = chanta_launch(gz);
         assert_eq!(msg, format!("{}C:\\a\\log.gz", crate::workspace::SELECT_PREFIX));
         assert_eq!(arg, r"/select,C:\a\log.gz");
-        // ileti Brysk tarafında doğru çözülür
+        // ileti Çanta tarafında doğru çözülür
         assert_eq!(crate::workspace::parse_launch(&msg).1.as_deref(), Some("log.gz"));
     }
 

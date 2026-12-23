@@ -13,7 +13,7 @@ use rf_core::{Entry, EntryKind};
 
 use crate::t;
 
-/// Archive types that open like folders (single-stream .gz/.xz/.zst files open normally).
+/// Every archive type rf_archive can read opens like a folder, including single-file .gz/.xz/.zst/.bz2 and comic archives.
 pub fn is_browsable(p: &Path) -> bool {
     let n = lower_name(p);
     ends_with_archive_suffix(&n)
@@ -21,8 +21,10 @@ pub fn is_browsable(p: &Path) -> bool {
         || (n.ends_with(".001") && rf_archive::is_supported(p))
 }
 
-const ARCHIVE_SUFFIXES: [&str; 18] =
-    [".zip", ".7z", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tzst", ".tar.bz2", ".tbz2", ".tbz", ".jar", ".apk", ".nupkg", ".vsix", ".rar", ".iso"];
+const ARCHIVE_SUFFIXES: [&str; 26] = [
+    ".zip", ".7z", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tzst", ".tar.bz2", ".tbz2", ".tbz", ".jar", ".apk", ".nupkg",
+    ".vsix", ".rar", ".iso", ".cbz", ".cbr", ".cb7", ".cbt", ".gz", ".xz", ".zst", ".bz2",
+];
 
 fn lower_name(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default()
@@ -303,7 +305,7 @@ pub fn list_inside(archive: &Path, inner: &Path) -> anyhow::Result<Vec<Entry>> {
 
 /// Where items opened or copied out of archives are extracted.
 pub(crate) fn temp_root() -> PathBuf {
-    std::env::temp_dir().join("Brysk-arsiv")
+    std::env::temp_dir().join("Chanta-arsiv")
 }
 
 /// Extracts the given items (paths inside archives) into a new temp folder per archive and

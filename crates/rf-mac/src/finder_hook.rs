@@ -533,12 +533,12 @@ mod tests {
     fn file_notifications_report_executable_deletion_and_whole_app_move() {
         for remove_file in [true, false] {
             let root = std::env::temp_dir().join(format!(
-                "brysk-finder-watch-{}-{remove_file}",
+                "chanta-finder-watch-{}-{remove_file}",
                 std::process::id()
             ));
             std::fs::create_dir(&root).unwrap();
-            let bundle = root.join("Brysk.app");
-            let exe = bundle.join("Contents/MacOS/brysk");
+            let bundle = root.join("Chanta.app");
+            let exe = bundle.join("Contents/MacOS/chanta");
             std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
             std::fs::write(&exe, b"test executable").unwrap();
             let (tx, rx) = std::sync::mpsc::channel();

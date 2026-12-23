@@ -146,14 +146,75 @@ fn load_cloud_and_wsl() -> Vec<Pinned> {
     out
 }
 
+/// An NTFS volume being mounted read/write: what the sidebar and the Dashboard show while it takes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mounting {
+    pub device: String,
+    pub name: String,
+    /// Where the volume is (or will be) mounted, when known.
+    pub path: Option<PathBuf>,
+}
+
+/// A mount that failed (or whose approval was cancelled) is not asked for again for this long.
+#[cfg(target_os = "macos")]
+const NTFS_RETRY: std::time::Duration = std::time::Duration::from_secs(1800);
+
+#[cfg(target_os = "macos")]
+static NTFS_FAILED: std::sync::Mutex<Vec<(String, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(target_os = "macos")]
+fn ntfs_cooling(device: &str) -> bool {
+    let list = NTFS_FAILED.lock().unwrap_or_else(|e| e.into_inner());
+    list.iter().any(|(d, at)| d == device && at.elapsed() < NTFS_RETRY)
+}
+
+#[cfg(target_os = "macos")]
+fn ntfs_failed(device: String) {
+    let mut list = NTFS_FAILED.lock().unwrap_or_else(|e| e.into_inner());
+    list.retain(|(d, _)| *d != device);
+    list.push((device, std::time::Instant::now()));
+}
+
+/// Says in the Status Center that an NTFS mount failed, and offers the Full Disk Access pane:
+/// macOS refuses raw disk access to an app it was not granted it to, and the mount then cannot
+/// start at all (its own message is only "failed to mount").
+#[cfg(target_os = "macos")]
+fn ntfs_mount_failed(cx: &mut App, detail: &str) {
+    let mut detail = detail.trim().to_string();
+    if detail.chars().count() > 300 {
+        detail = detail.chars().take(300).collect::<String>() + "…";
+    }
+    let hint = crate::t!("Tam Disk Erişimi gerekebilir: Ayarlar > Gizlilik ve Güvenlik bölümünde Chanta'ya izin verin.");
+    let what = crate::t!("NTFS birimi yazma için bağlanamadı.");
+    let msg = if detail.is_empty() { format!("{what} {hint}") } else { format!("{what} {hint}\n{detail}") };
+    let title = crate::t!("NTFS: yazma için bağla").to_string();
+    let id = crate::status_center::start_with_id(cx, title.clone(), move |_| Err(anyhow::anyhow!(msg)), None);
+    let open: std::rc::Rc<dyn Fn(&mut App)> = std::rc::Rc::new(|_: &mut App| {
+        let _ = std::process::Command::new("/usr/bin/open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+            .spawn();
+    });
+    crate::status_center::set_result(cx, id, Some(title), Some((crate::t!("Tam Disk Erişimi ayarlarını aç").to_string(), open)));
+}
+
+/// A string as an AppleScript literal (for `do shell script`).
+#[cfg(target_os = "macos")]
+fn applescript_string(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', r"\\").replace('"', "\\\""))
+}
+
 pub struct Places {
     pub drives: Vec<Drive>,
     pub cloud: Vec<Pinned>,
     pub pinned: Vec<Pinned>,
     pub recent: Vec<Recent>,
     pub libraries: Vec<rf_win::libraries::Library>,
-    /// Network locations ("Add a network location" shortcuts): (name, target).
+    /// Network locations ("Add a network location" shortcuts, the mounted shares): (name, target).
     pub network: Vec<(String, std::path::PathBuf)>,
+    /// File servers found on the local network (Bonjour; macOS): (name, url like `smb://host`).
+    pub network_servers: Vec<(String, String)>,
+    /// NTFS volumes being mounted read/write right now, shown while it takes.
+    pub mounting: Vec<Mounting>,
     /// Devices under This PC that are not drives (MTP phones, cameras): browsed as shell
     /// folders.
     pub devices: Vec<rf_win::shellfolder::ShellChild>,
@@ -166,7 +227,7 @@ pub struct Places {
 impl Places {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut this =
-            Self { drives: Vec::new(), cloud: Vec::new(), pinned: Vec::new(), recent: Vec::new(), libraries: Vec::new(), network: Vec::new(), devices: Vec::new(), loaded: false, extras_loaded: false, _task: None };
+            Self { drives: Vec::new(), cloud: Vec::new(), pinned: Vec::new(), recent: Vec::new(), libraries: Vec::new(), network: Vec::new(), network_servers: Vec::new(), mounting: Vec::new(), devices: Vec::new(), loaded: false, extras_loaded: false, _task: None };
         this.refresh(cx);
         // the drives the user hides (Settings > Files and folders, a drive's own menu) leave and come back at once
         let mut hidden = rf_win::drives::hidden();
@@ -185,6 +246,63 @@ impl Places {
                 pins = now_pins;
                 language = now_language;
                 p.refresh(cx);
+            }
+        })
+        .detach();
+        // The file servers of the network (the Network section): looked for a few times, since the first
+        // look can come before the system's own permission question about the network or the Desktop is
+        // answered, and a network's answer is a moment (see `rf_win::network`).
+        #[cfg(target_os = "macos")]
+        cx.spawn(async move |this, cx| {
+            for _ in 0..6 {
+                let servers: Vec<(String, String)> = cx
+                    .background_spawn(async { rf_win::network::discover_servers(std::time::Duration::from_secs(3)) })
+                    .await
+                    .into_iter()
+                    .map(|s| (s.name, s.url))
+                    .collect();
+                if !servers.is_empty() {
+                    let _ = this.update(cx, |p, cx| {
+                        p.network_servers = servers;
+                        cx.notify();
+                    });
+                    return;
+                }
+                cx.background_executor().timer(std::time::Duration::from_secs(4)).await;
+            }
+        })
+        .detach();
+        // NTFS volumes: macOS mounts them read-only, so they are mounted read/write through `ntfsmac` when
+        // they are plugged in (the setting says so). A mount the user cancelled is not asked again for a while.
+        #[cfg(target_os = "macos")]
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
+                let auto = cx.update(|cx| cx.global::<crate::settings::Settings>().auto_mount_ntfs);
+                if !auto || !rf_win::ntfs::available() {
+                    continue;
+                }
+                let volumes = cx.background_spawn(async { rf_win::ntfs::volumes() }).await;
+                for v in volumes {
+                    // A writable driver (the user's own) is left alone. A read-only mount is
+                    // macOS's own (or a read-only third-party driver): remount it read/write,
+                    // otherwise a drive attached while the app was not running would never be
+                    // mounted for writing.
+                    if v.writable || ntfs_cooling(&v.device) {
+                        continue;
+                    }
+                    let name = if v.name.is_empty() { v.device.clone() } else { v.name.clone() };
+                    let device = v.device.clone();
+                    let mount = v.mount.clone();
+                    let alive = this.update(cx, |p, cx| {
+                        if !p.mounting.iter().any(|m| m.device == device) {
+                            p.mount_ntfs(device, name, mount, cx);
+                        }
+                    });
+                    if alive.is_err() {
+                        return;
+                    }
+                }
             }
         })
         .detach();
@@ -231,6 +349,68 @@ impl Places {
         })
         .detach();
         this
+    }
+
+    /// Mounts the NTFS volume at `path` read/write (a drive's menu): the device is asked from the system first.
+    #[cfg(target_os = "macos")]
+    pub fn remount_ntfs(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        cx.spawn(async move |this, cx| {
+            let device = cx
+                .background_spawn({
+                    let path = path.clone();
+                    async move { rf_win::ntfs::device_of(&path) }
+                })
+                .await;
+            let Some(device) = device else { return };
+            let path = path.clone();
+            let _ = this.update(cx, |p, cx| p.mount_ntfs(device, name, Some(path), cx));
+        })
+        .detach();
+    }
+
+    /// Runs `ntfsmac mount` with the administrator's approval (only root may open the raw disk) and
+    /// refreshes the drives when it is done. The sidebar shows the volume as mounting meanwhile.
+    #[cfg(target_os = "macos")]
+    pub fn mount_ntfs(&mut self, device: String, name: String, path: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
+        if self.mounting.iter().any(|m| m.device == device) {
+            return;
+        }
+        let Some(command) = rf_win::ntfs::mount_command(&device) else { return };
+        self.mounting.push(Mounting { device: device.clone(), name, path });
+        cx.notify();
+        let script = format!("do shell script {} with administrator privileges", applescript_string(&command));
+        let work = cx.background_spawn(async move { std::process::Command::new("/usr/bin/osascript").arg("-e").arg(&script).output() });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let (ok, detail) = match result {
+                Ok(out) if out.status.success() => (true, String::new()),
+                Ok(out) => {
+                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    (false, format!("osascript exited {}: {}{}", out.status, stdout, stderr))
+                }
+                Err(e) => (false, format!("osascript failed: {e}")),
+            };
+            let _ = this.update(cx, |p, cx| {
+                p.mounting.retain(|m| m.device != device);
+                if ok {
+                    p.refresh(cx);
+                } else {
+                    // cancelled or failed: no new approval prompt for a while
+                    log::warn!("ntfs mount {device}: {detail}");
+                    ntfs_failed(device);
+                    ntfs_mount_failed(cx, &detail);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Whether the volume at `path` is being mounted read/write now (the approval is up, or the mount runs).
+    pub fn mounting_at(&self, path: &std::path::Path) -> bool {
+        mounting_at(&self.mounting, path)
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -314,6 +494,14 @@ pub fn known_icon(k: KnownFolder) -> L {
         KnownFolder::Videos => L::Video,
         KnownFolder::Profile => L::House,
     }
+}
+
+/// Whether one of `list` is mounting the volume at `path` (a volume with no mount point yet is matched by name).
+pub fn mounting_at(list: &[Mounting], path: &std::path::Path) -> bool {
+    list.iter().any(|m| match &m.path {
+        Some(p) => p == path,
+        None => path.file_name().is_some_and(|n| n == m.name.as_str()),
+    })
 }
 
 pub fn drive_icon(d: &Drive) -> L {

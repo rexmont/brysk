@@ -1,140 +1,212 @@
+# Çanta
+
 <p align="center">
-  <img src="docs/readme/brysk-banner.png" alt="Brysk — a macOS file manager that stays responsive. Built with Rust." width="100%">
+  <img src="docs/readme/glossy-neon-glass-ui-panel.webp" alt="Çanta banner" width="100%" />
 </p>
 
 <p align="center">
-  <a href="https://ko-fi.com/J3J3WWZKO" target="_blank" rel="noopener noreferrer">
-    <img height="36" src="https://storage.ko-fi.com/cdn/kofi6.png?v=6" border="0" alt="Support Brysk on Ko-fi">
-  </a>
+  <strong>A fast, native macOS file manager built in Rust.</strong><br/>
+  Browse, copy, move, archive, preview, and manage files with a lightweight desktop-first workflow.
 </p>
 
-# Brysk
+<p align="center">
+  <a href="https://github.com/pishguy/chanta/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/pishguy/chanta?display_name=tag&sort=semver" /></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg" /></a>
+  <img alt="Platform: macOS" src="https://img.shields.io/badge/platform-macOS-black" />
+  <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-orange" />
+</p>
 
-Website: [brysk.app](https://brysk.app)
+Çanta (ASCII: `chanta`) is an enhanced macOS fork inspired by the work from [rexmont/brysk](https://github.com/rexmont/brysk), which itself is based on rustyfiles by Özer Güzel. The project keeps the fast, keyboard-friendly file-manager direction while evolving into its own app identity, release pipeline, and macOS-focused improvements.
 
-Brysk is a **macOS-only file manager**, written in Rust, with an Explorer-inspired interface
-and a native macOS core. Based on [rustyfiles](https://github.com/gelenmedya/rustyfiles) by
-Özer Güzel, it has been **extensively reworked and extended for macOS**: a native filesystem
-and file-operation layer, macOS system integration, a rebuilt preview pipeline, and substantial
-performance and interface changes.
+---
 
-> **Version: 0.1.1.** Requires macOS 13 or later. Releases are universal (Apple silicon + Intel)
-> Developer ID builds, notarised and stapled as DMGs.
+## Screenshots
 
-## Why Brysk
+<p align="center">
+  <img src="docs/screenshots/screen-1.png" alt="Çanta screenshot 1" width="100%" />
+</p>
 
-- Tabs and **split panes**, details / grid / column views, grouping, a shelf and a preview pane.
-- A fast **name index** with live FSEvents updates, application search and Chrome/Edge bookmarks.
-- **DirectLook** previews with Space: images, video with sound, PDF, text/code, archives and more.
-- A macOS-native **copy/move engine**: progress, pause/resume, verification, speed limit,
-  Finder-style `name copy` names and non-destructive keep-both clashes.
-- Finder tags, Trash with its own journal and undo, archives opened like folders, Git status,
-  folder sizes and disk usage.
-- Native menu bar, Dock/background reopen, native panels and Share sheet, Cmd shortcuts alongside
-  the Explorer keys, and 49 interface languages.
+<p align="center">
+  <img src="docs/screenshots/screen-2.png" alt="Çanta screenshot 2" width="49%" />
+  <img src="docs/screenshots/screen-3.png" alt="Çanta screenshot 3" width="49%" />
+</p>
 
-## Finder vs Brysk
+<p align="center">
+  <img src="docs/screenshots/screen-4.png" alt="Çanta screenshot 4" width="49%" />
+  <img src="docs/screenshots/screen-5.png" alt="Çanta screenshot 5" width="49%" />
+</p>
 
-**Everyday browsing**
+<p align="center">
+  <img src="docs/screenshots/screen-6.png" alt="Çanta screenshot 6" width="49%" />
+  <img src="docs/screenshots/screen-8.png" alt="Çanta screenshot 8" width="49%" />
+</p>
 
-| | Finder | Brysk |
-|---|---|---|
-| Tabs | Yes | Yes |
-| Side-by-side panes | No | Yes — split the tab |
-| Views | Icons, list, columns, gallery | Details, grid, columns |
-| Quick preview | Quick Look | DirectLook (Space) |
-| Search | Spotlight, including file contents | Fast name index + live updates; apps and browser bookmarks; no content index |
-| Batch rename | Yes | Yes — patterns, find/replace, regex |
-| Network shares | SMB/AFP discovery | Mounted volumes only |
+## What Çanta focuses on
 
-**Files and power features**
+- **Native macOS feel**: desktop app bundle, Finder integration helpers, Quick Look / macOS-oriented workflows.
+- **Speed-first file operations**: real copy/move/delete engine paths with progress tracking and cancellation support.
+- **Archive workflows**: browse and extract supported archives inside the app.
+- **Practical UI details**: keyboard navigation, tabs/panes workflow, context actions, and focused dialogs.
+- **Safety-minded extraction**: archive extraction limits for path traversal / zip-slip style escapes and oversized payloads.
+- **Measurable performance**: benchmark harness and saved reports for listing/copy/move/delete/search/archive.
 
-| | Finder | Brysk |
-|---|---|---|
-| Copy / move | System engine, conflict prompt | Own engine: queue, pause, verify, speed limit; name clashes keep both |
-| Trash | All apps, Put Back | Own journal + undo; other apps' Trash items need Full Disk Access and are not listed |
-| Archives | Creates and extracts ZIP | Opens ZIP/7z/tar like folders and extracts them |
-| Finder tags | Yes | Read and written back to Finder |
-| Git | — | Status column, branch/sync, init/clone |
-| Folder size / disk usage | Get Info | On-demand size column and disk-usage view |
-| Open in Terminal / editor | Services | Context menu + status bar; editor auto-detected |
-| Shortcuts | macOS | macOS Cmd **and** Explorer Ctrl keys |
+---
 
-Current builds include Sparkle for in-app updates: check in Settings → About,
-or use the title-bar **Update available** button when a newer build is found.
-See [macOS updates](docs/macos-updates.md).
+## Key features
 
-## Performance
+### File management
+- List, navigate, open, copy, move, rename, and delete files/folders.
+- Keyboard-friendly navigation (including Enter to open, Cmd+Left/Right history navigation).
+- Drag and drop within the app, to Finder and to other apps — including holding a file, pressing Cmd+Tab and dropping it into the app you switched to.
+- Context menu actions for common file operations.
+- Dedicated transfer dialog for copy/move operations with progress details.
 
-Latest recorded measurements on macOS 26 arm64. Application memory was measured in a release build
-with the search index enabled; the other measurements used debug builds.
+<p align="center">
+  <img src="docs/screenshots/screen-2.png" alt="Çanta file management" width="100%" />
+</p>
 
-- **Folder opening:** longest measured UI-thread stall of **34–39 ms**.
-- **Search index:** **480k names** use **39 MB** of memory and a **22 MB** disk cache.
-- **Application memory:** approximately **208 MB RSS / 111 MB physical footprint**, with the index enabled.
-- **Thumbnails:** **40 MB** physical footprint for a 96-image grid; approximately **198 MB** after a 300-preview walk.
-- **Git:** **47 ms** for `git status` in a large repository.
-- **Undo/redo:** approximately **4 MB** additional memory for a 50-operation history.
-- **Idle CPU:** effectively zero.
+### Panes, sidebar & navigation
+- Multi-pane/tab workflow with a dedicated sidebar.
+- Improved command bar for quick navigation and actions.
+- Internal network visibility and browsing for local network locations.
 
-## Install
+### Archive support
+- Open supported archives directly in Çanta and browse their contents.
+- Extract archives with safety limits (entry count, total size, file size, nesting/path checks).
+- Create archive dialog adapts options to selected format (e.g. 7z-specific dictionary options).
 
-Download the latest DMG from [Releases](https://github.com/rexmont/brysk/releases), open it and
-drag **Brysk** to Applications. The build is signed and notarised; no Gatekeeper bypass is needed.
+### Built-in tools / UX
+- Search and filtering tools.
+- Preview/inspection workflows, including DirectLook for images, video, PDFs, text and archives with a thumbnail strip.
+- Dark and light UI appearance.
+- Manual appearance settings for customizing the app look (theme/colors/UI style).
 
-Onboarding offers Finder Dock-click replacement with its checkbox selected by default. Continue
-applies the choice; it can also be changed in Settings → General. A small
-macOS-managed background helper opens Brysk even after **Quit (⌘Q)**. It needs Accessibility
-access and intercepts plain left-clicks only; right-clicks and modified clicks keep their usual
-Finder behavior. Turning the option off unregisters the helper. Native filesystem notifications
-restore Finder clicks if Brysk is moved or removed. There is no polling, system patch or SIP
-change. After granting Accessibility access, return to Brysk to activate the integration.
+<p align="center">
+  <img src="docs/screenshots/screen-3.png" alt="Çanta UI" width="100%" />
+</p>
 
-The optional menu-bar icon is off by default and can be enabled in Settings → General.
-Settings → Advanced controls whether Brysk keeps running after its windows close; this is
-independent of the icon and Finder helper. **Quit (⌘Q)** exits Brysk.
+### Updates (macOS)
+- Sparkle-based update flow for macOS releases.
+- Appcast/feed and signed release artifacts for update delivery.
 
-## Build from source
+---
 
-```sh
-git clone https://github.com/rexmont/brysk.git
-cd brysk
-./scripts/build-macos.sh          # → target/Brysk Debug.app
-open "target/Brysk Debug.app"
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for release notes and highlights from every version.
+
+---
+
+## Install (macOS)
+
+### Option 1: Download release
+1. Download the latest DMG from [Releases](https://github.com/pishguy/chanta/releases/latest).
+2. Open the DMG and move **Chanta.app** to `/Applications`.
+3. Launch Çanta from Applications.
+
+> Note: depending on signing/notarization state of a build, macOS Gatekeeper may require confirming the first launch.
+
+### Option 2: Build locally
+```bash
+git clone https://github.com/pishguy/chanta.git
+cd chanta
+PROFILE=release ./scripts/build-macos.sh
+open "target/release/Chanta.app"
 ```
 
-Debug builds use a separate app identity, settings folder and DirectLook instance. They leave
-Finder Dock integration, the global HyperSearch shortcut and release updates to the release app.
-
-For a release DMG (universal, Developer ID, notarised):
-
-```sh
-UNIVERSAL=1 \
-BRYSK_DEVELOPER_ID='Developer ID Application: …' \
-BRYSK_NOTARY_PROFILE='<notarytool keychain profile>' \
-./scripts/package-macos.sh        # → dist/Brysk-<version>.dmg
+To install the locally built app:
+```bash
+ditto "target/release/Chanta.app" "/Applications/Chanta.app"
 ```
 
-Port notes: [`docs/port-macos.md`](docs/port-macos.md). Upstream sync:
-[`docs/upstream.md`](docs/upstream.md).
+---
 
-## Known limits
+## Build & packaging
 
-- Trash lists items Brysk deleted; Finder/other-app items require Full Disk Access and are not
-  enumerated. The empty state explains this.
-- Name clashes keep both instead of asking replace/skip; nothing is overwritten.
-- Get Info is read-only (no permission or tag editing yet).
-- Finder Services/system-wide default-file-manager registration are not implemented; network locations must be mounted first.
-- Speed test and Folder organizer are Windows-only features and are not part of the macOS build.
+### Development/debug build
+```bash
+./scripts/build-macos.sh
+```
 
-## Credits
+### Release build
+```bash
+PROFILE=release ./scripts/build-macos.sh
+```
 
-Brysk is based on [rustyfiles](https://github.com/gelenmedya/rustyfiles) by
-[Özer Güzel](https://github.com/gelenmedya). Brysk retains the original MIT licence and copyright notices.
+### Package DMG (signed/notarized workflow)
+```bash
+CHANTA_DEVELOPER_ID='Developer ID Application: ...' \
+CHANTA_NOTARY_PROFILE='your-notary-profile' \
+./scripts/package-macos.sh
+```
 
-The Finder Dock-click integration is a Rust port of
-[finder-replace](https://github.com/mishamyrt/finder-replace) by Mikhail Khrustik, also MIT
-licensed. Its copyright and full permission notice are reproduced in [NOTICE](NOTICE).
+The packaging scripts also handle Sparkle framework preparation/signing and appcast generation.
 
-The full MIT licence, including the upstream copyright notice, is in [LICENSE](LICENSE).
-Project and third-party attribution is in [NOTICE](NOTICE); both files ship inside `Brysk.app`.
+---
+
+## Performance & benchmarks
+
+Çanta includes a benchmark harness (`rf-bench`) for reproducible local measurements.
+
+Example:
+```bash
+cargo run -p rf-bench --release -- --out docs/benchmarks --phase3
+```
+
+Reports are stored under `docs/benchmarks/` (JSON/Markdown), including:
+- listing performance
+- real copy/move/delete engine measurements
+- search/archive timings
+- environment metadata
+
+This helps validate changes with evidence instead of assumptions.
+
+---
+
+## Security notes (archive extraction)
+
+Archive extraction is hardened with policy/limit checks in `rf-archive` (path safety and extraction resource limits). The goal is to reduce risk from malicious archives (e.g. traversal/zip-slip patterns and oversized extraction payloads) while keeping normal archive workflows usable.
+
+---
+
+## Project structure (high level)
+
+- `crates/rf-app/` — main app/UI
+- `crates/rf-mac/` — macOS-specific integration (file ops, Finder/Quick Look helpers, etc.)
+- `crates/rf-archive/` — archive listing/extraction/creation
+- `crates/rf-bench/` — benchmark harness
+- `packaging/macos/` — macOS packaging assets (plist, icons, entitlements, appcast)
+- `scripts/` — build/package/release helper scripts
+- `docs/` — docs, release notes, benchmarks
+
+---
+
+## Development
+
+### Run tests (examples)
+```bash
+cargo test -p rf-mac --lib
+cargo test -p rf-archive
+```
+
+### Useful scripts
+- `scripts/build-macos.sh` — build app bundle
+- `scripts/package-macos.sh` — DMG packaging/signing/notarization flow
+- `scripts/make-macos-appcast.py` — appcast generation
+
+---
+
+## Credits / upstream
+
+Çanta is an enhanced fork inspired by [rexmont/brysk](https://github.com/rexmont/brysk), which is itself based on rustyfiles by Özer Güzel.
+
+- Upstream project: https://github.com/rexmont/brysk
+- rustyfiles lineage (as credited upstream): Özer Güzel
+
+Thanks to the upstream authors and contributors whose work made this project possible.
+
+---
+
+## License
+
+MIT — see [LICENSE](LICENSE) and [NOTICE](NOTICE).

@@ -144,32 +144,37 @@ pub fn extract(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<ExtractStats> {
     if let Ok(mut udf) = open_udf(path) {
-        return extract_fs(&mut udf, dest, &crate::Only::new(&opts.only), progress, cancelled);
+        return extract_fs(&mut udf, dest, opts, progress, cancelled);
     }
-    extract_fs(&mut open_iso(path)?, dest, &crate::Only::new(&opts.only), progress, cancelled)
+    extract_fs(&mut open_iso(path)?, dest, opts, progress, cancelled)
 }
 
 fn extract_fs<F: FileSystem>(
     fs: &mut F,
     dest: &Path,
-    only: &crate::Only,
+    opts: &Options,
     progress: &mut dyn FnMut(Progress),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<ExtractStats> {
     let nodes = walk(fs)?;
+    opts.policy.validate_entry_count(nodes.len() as u64)?;
     let mut total = 0u64;
     for n in &nodes {
         sanitize(&n.path)?;
-        total += n.size;
+        if !n.is_dir {
+            opts.policy.validate_single_declared_size(n.size, &n.path)?;
+            total = total.saturating_add(n.size);
+        }
     }
-    let mut ex = Extractor::new(dest, total, None, progress, cancelled).only(only.clone());
+    opts.policy.validate_total_declared_size(total)?;
+    let mut ex = Extractor::new(dest, total, None, progress, cancelled, opts.policy.clone()).only(crate::Only::new(&opts.only));
     for n in &nodes {
         let Some(rel) = sanitize(&n.path)? else { continue };
         if n.is_dir {
             ex.dir(&rel, &n.path)?;
             continue;
         }
-        if !only.wants(&rel) {
+        if !crate::Only::new(&opts.only).wants(&rel) {
             continue;
         }
         fs.open(n.id, OpenMode::Read).map_err(|e| anyhow!("ISO dosyası açılamadı: {e}"))?;

@@ -226,11 +226,19 @@ impl FolderView {
             return;
         }
         // OpenClipboard can wait on other apps: never on the UI thread.
+        // (the views redraw once it landed: a cut is shown faded, a copy back to normal)
+        let (done_tx, done_rx) = oneshot::channel();
         rf_win::sta::run(move |owner| {
             if let Err(e) = rf_win::clipboard::set_files(owner, &paths, kind) {
                 log::warn!("clipboard: {e:#}");
             }
+            let _ = done_tx.send(());
         });
+        cx.spawn(async move |this, cx| {
+            let _ = done_rx.await;
+            let _ = this.update(cx, |_, cx| cx.refresh_windows());
+        })
+        .detach();
     }
 
     /// Ctrl+Shift+C: plain paths, one per line (Ctrl+Alt+C: with quotes, see `copy_path_with`).
@@ -407,7 +415,19 @@ impl FolderView {
                     });
                 };
                 match clip {
-                    Some((paths, kind)) => crate::status_center::transfer_then(cx, force.unwrap_or(kind), paths, dir, select),
+                    Some((paths, kind)) => {
+                        let kind = force.unwrap_or(kind);
+                        let moved = kind == Transfer::Move;
+                        let after = move |arrived: Vec<PathBuf>, cx: &mut App| {
+                            // the cut items moved: they are no longer faded
+                            if moved {
+                                rf_win::clipboard::clear_cut();
+                                cx.refresh_windows();
+                            }
+                            select(arrived, cx);
+                        };
+                        crate::status_center::transfer_then(cx, kind, paths, dir, after);
+                    }
                     None => crate::status_center::paste_virtual(cx, dir, select),
                 }
             });
@@ -508,7 +528,7 @@ impl FolderView {
                 self.set_reselect(name);
             } else {
                 let name = crate::archive_view::unique_name(t!("Yeni metin belgesi"), ".txt", &taken);
-                let tmp = std::env::temp_dir().join(format!("Brysk-new-{}", std::process::id()));
+                let tmp = std::env::temp_dir().join(format!("Çanta-new-{}", std::process::id()));
                 let file = tmp.join(&name);
                 if std::fs::create_dir_all(&tmp).and_then(|_| std::fs::write(&file, b"")).is_ok() {
                     crate::archive_view::add_into(cx, archive, std::path::PathBuf::from(inner), vec![file]);
@@ -999,6 +1019,10 @@ impl FolderView {
         if files.is_empty() {
             return;
         }
+        // so the next "Open with" on this file type offers it first
+        if let Some(first) = files.first() {
+            crate::settings::remember_open_with(cx, first, &program);
+        }
         let (tx, rx) = oneshot::channel::<Option<String>>();
         let started = program.clone();
         std::thread::spawn(move || {
@@ -1029,8 +1053,35 @@ impl FolderView {
         .detach();
     }
 
-    pub fn open_with(&self) {
-        if let Some(p) = self.selection_paths().into_iter().next() {
+    pub fn open_with(&self, cx: &mut Context<Self>) {
+        let Some(p) = self.selection_paths().into_iter().next() else { return };
+        #[cfg(target_os = "macos")]
+        {
+            // The application panel is a modal AppKit dialog: opening it inside this GPUI
+            // update runs a nested loop that re-enters the app cell and panics. It runs on its
+            // own thread (as the shell's did) and its answer comes back to be remembered.
+            let title = t!("Şununla aç").to_string();
+            let (tx, rx) = futures::channel::oneshot::channel::<Option<PathBuf>>();
+            let file = p.clone();
+            rf_win::sta::run(move |_| {
+                let app = rf_win::dialogs::pick_application(&title);
+                if let Some(app) = &app
+                    && let Err(e) = rf_win::shell::open_with_app(&file, app)
+                {
+                    log::warn!("open with {}: {e:#}", app.display());
+                }
+                let _ = tx.send(app);
+            });
+            cx.spawn(async move |this, cx| {
+                if let Ok(Some(app)) = rx.await {
+                    let _ = this.update(cx, |_, cx| crate::settings::remember_open_with(cx, &p, &app.to_string_lossy()));
+                }
+            })
+            .detach();
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = cx;
             rf_win::sta::run(move |_| {
                 let _ = rf_win::shell::open_with(&p);
             });

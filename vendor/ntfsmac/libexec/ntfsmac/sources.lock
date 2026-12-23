@@ -1,0 +1,90 @@
+# build/sources.lock — pinned vendored-source versions (PLAN.md §1 vendored-source table, §9).
+# Format: KEY=VALUE, one per line. Comments start with '#'. Consumed by build/lib/lock.sh.
+# Every value here was read from the real upstream source (GitHub API / Docker Hub API) at pin
+# time — never invented. Re-run the fetch commands in each unit's script to re-pin.
+
+# anylinuxfs (submodule) — https://github.com/nohajc/anylinuxfs — pinned to the audited commit
+# below (26 commits after v0.18.0). Release tags now exist upstream; updates still require a
+# dedicated audited pin change rather than following a floating tag.
+ANYLINUXFS_VERSION=0.18.0
+ANYLINUXFS_COMMIT=8aa9ccd6504e64ca26ce769c1623ed1741c6b7d3
+VMPROXY_VERSION=0.18.0
+
+# libkrun (Cargo dependency of anylinuxfs + vmrunner-sys), branch stable-1.19.x.
+# Per PLAN.md §1/CLAUDE.md: exact commit comes from Cargo.lock, not hand-edited here.
+LIBKRUN_BRANCH=stable-1.19.x
+# 1.19.8, not upstream anylinuxfs's 1.19.3: 1.19.7 fixes guest-controlled virtio-balloon free-page
+# reports reaching madvise() outside guest memory (T13 finding D1). Applied by CARGO_SECURITY_PINS.
+LIBKRUN_VERSION=1.19.8
+LIBKRUN_COMMIT=SEE_CARGO_LOCK
+
+# Security pins applied to the build-cache copies of anylinuxfs, vmproxy and vmrunner-sys with
+# `cargo update -p <crate> --precise <version>` (build/lib/dependency-pins.sh). The submodule's
+# Cargo.lock files stay untouched; each pin applies only where the crate is in the lockfile, and the
+# build fails if the result isn't exactly that version. Drop a pin once upstream's lockfile reaches it.
+# libkrun: D1 above. serde_json (RUSTSEC-2026-0649/0650), url (-0592), crossbeam-epoch (-0204),
+# zstd -> zstd-safe 7.4.x (-0391/-0398/-0403 + unsound), tokio (-0386 unsound), anyhow (-0190 unsound),
+# lru (-0253 unsound), pin-project-lite (0.2.17 yanked). Not pinnable yet: quick-xml >=0.41 (plist 1.x
+# requires <0.40; parses only local trusted plists).
+CARGO_SECURITY_PINS=libkrun@1.19.8 serde_json@1.0.157 url@2.5.9 crossbeam-epoch@0.9.20 zstd@0.13.4 tokio@1.53.3 anyhow@1.0.103 lru@0.18.2 pin-project-lite@0.2.19
+
+# libkrunfw — nohajc's fork release (NOT containers/libkrunfw upstream).
+# https://github.com/nohajc/libkrunfw/releases/tag/v6.12.62-rev1
+# Assets actually consumed on macOS/arm64 host per anylinuxfs's own download-dependencies.sh
+# (verified against the real script during v-audit, not guessed): the guest kernel Image
+# archive + modules squashfs. The host-side libkrunfw dylib is a Cargo dependency, not a
+# separately fetched asset.
+LIBKRUNFW_VERSION=v6.12.62-rev1
+LIBKRUNFW_IMAGES_ASSET=linux-aarch64-Images-v6.12.62-anylinuxfs.tar.gz
+LIBKRUNFW_IMAGES_SHA256=1de75a3d4ef2eccd41df10f2eac8435dbaba52371fa42b0b0384fd9cf9a1f3ce
+LIBKRUNFW_MODULES_ASSET=modules.squashfs
+LIBKRUNFW_MODULES_SHA256=86ed485e4e46ba265261a55e25c92ea15f6118003fcec95a8bafde8ad39f697f
+
+# vmnet-helper (Apple-signed, vendored prebuilt) — https://github.com/nirs/vmnet-helper
+VMNET_HELPER_VERSION=v0.12.0
+VMNET_HELPER_ASSET=vmnet-helper.tar.gz
+VMNET_HELPER_SHA256=0f123c29565e36278aca57e13917d3a7db098e8c1552389f9332331c9dfc6381
+
+# gvproxy is not built or shipped: every ntfsmac mount forces `--net-helper vmnet` and first-boot
+# guest setup uses libkrun TSI, so anylinuxfs never starts it (maintainer decision 2026-12-07).
+
+# Go toolchain for every Go build (init-rootfs) and CI — exact release, exported as
+# GOTOOLCHAIN by build/lib/dependency-pins.sh. Without it local builds fell back to each go.mod's
+# minimum (go1.25.0 / go1.25.7) and inherited their stdlib CVEs (T13 finding D2).
+GO_TOOLCHAIN=go1.27.4
+
+# Security pins applied to the build-cache copy of init-rootfs with `go get` (dependency-pins.sh);
+# the submodule's go.mod is untouched and the build fails unless each module resolves to its pin.
+# From govulncheck -mode=binary on a go1.27.4 build: docker/distribution (GO-2026-6778, manifest
+# digest check), klauspost/compress (GO-2026-6865), moby/sys/user (GO-2026-6686), x/net HTTP/2
+# (x9), x/text (x2), grpc (x4). x/crypto stays at v0.58.0: newer pseudo-versions drop the
+# x/crypto/openpgp package that ocicrypt imports under upstream's `containers_image_openpgp` build tag
+# (GO-2026-5932, "openpgp unmaintained", remains until upstream changes that tag).
+GO_SECURITY_PINS=github.com/docker/distribution@v2.8.4-0.20260923142519-db037680f2ac+incompatible github.com/klauspost/compress@v1.20.2 github.com/moby/sys/user@v0.4.1 golang.org/x/crypto@v0.58.0 golang.org/x/net@v0.62.0 golang.org/x/text@v0.43.0 google.golang.org/grpc@v1.83.2
+
+# Alpine rootfs base (pulled by init-rootfs via umoci) — Docker Hub library/alpine.
+# Pinned to a specific patch tag + digest, never :latest (L9/HARD-STOP).
+ALPINE_TAG=3.23.5
+ALPINE_DIGEST=sha256:d858bb5442632a31bd4bca6c5e601dbe6b536fd7942092ea6a08a0a95805693c
+
+# Guest NFS start script — https://github.com/nohajc/docker-nfs-server (develop branch, nohajc's
+# libkrun fork of ehough/docker-nfs-server). Upstream init-rootfs downloads it from the floating
+# branch head with no checksum and runs it as guest root on every mount; ntfsmac's init-rootfs
+# patch pins it to this commit and refuses any other bytes. Commit 8ddf22a (2026-05-04) is the
+# exact script every existing ntfsmac guest already runs (sha256 compared against a live cache).
+ENTRYPOINT_COMMIT=8ddf22ad566c35ba9b2ab667989c1a311681c25d
+ENTRYPOINT_SHA256=4eb3888fa031e389817191d132002957d0b5cc8beb6caebe914177ac0db23e7d
+
+# util-linux — Homebrew BUILD-toolchain dep (not a runtime dep, not built from source here).
+# anylinuxfs depends on libblkid-rs/libblkid-rs-sys for host-side FS probing; the submodule's
+# .cargo/config.toml otherwise points pkg-config at Homebrew's util-linux dylib, making
+# anylinuxfs dynamically link /opt/homebrew/*/libblkid.1.dylib and abort at launch on
+# machines without `brew install util-linux` (tosbaha #1). The fix: build-libblkid-static.sh
+# stages Homebrew's already-built static archives (libblkid.a + libuuid.a — Homebrew ships
+# both) into a dylib-free stage dir, and build-all.sh points the anylinuxfs cargo build at
+# it (PKG_CONFIG_ALL_STATIC=1 + our PKG_CONFIG_PATH). The shipped binary links libblkid
+# statically → no runtime dylib → fixes both CLI and GUI (same binary). No tarball/sha256 pin
+# here because we consume Homebrew's install, not a fetched artifact; preflight.sh asserts
+# the static archives are present. Homebrew's util-linux is the build known to work on macOS
+# (a vanilla util-linux from-source build is the risky path we deliberately don't take).
+UTIL_LINUX_BREW_FORMULA=util-linux

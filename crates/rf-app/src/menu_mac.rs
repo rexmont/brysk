@@ -9,15 +9,15 @@ use crate::t;
 
 /// Installs the menu bar (once, after the actions are bound).
 pub fn install(cx: &mut App) {
-    let app = Menu::new("Brysk").items([
-        MenuItem::action(t!("Brysk Hakkında"), About),
+    let app = Menu::new("Çanta").items([
+        MenuItem::action(t!("Çanta Hakkında"), About),
         MenuItem::action(crate::i18n::tx("Güncellemeleri Denetle…", "Check for Updates…"), CheckForUpdates),
         MenuItem::separator(),
         MenuItem::action(t!("Ayarlar…"), GoSettings),
         MenuItem::separator(),
         MenuItem::os_submenu("Services", SystemMenuType::Services),
         MenuItem::separator(),
-        MenuItem::action(t!("Brysk’ı gizle"), HideApp),
+        MenuItem::action(t!("Çanta’ı gizle"), HideApp),
         MenuItem::action(t!("Diğerlerini gizle"), HideOthers),
         MenuItem::action(t!("Tümünü göster"), ShowAllApps),
         MenuItem::separator(),
@@ -52,7 +52,7 @@ pub fn install(cx: &mut App) {
         MenuItem::action(t!("Yeniden adlandır"), RenameItem),
         MenuItem::action(t!("Sil"), DeleteItems),
     ]);
-    let view = Menu::new(t!("Görünüm")).items([
+    let view = Menu::new(crate::i18n::tx("Görünüm", "View")).items([
         MenuItem::action(t!("Ayrıntılar"), ViewDetails),
         MenuItem::action(t!("Simgeler"), ViewGrid),
         MenuItem::action(t!("Sütunlar"), ViewColumns),
@@ -60,6 +60,8 @@ pub fn install(cx: &mut App) {
         MenuItem::action(t!("Önizleme paneli"), TogglePreview),
         MenuItem::action(t!("Kenar çubuğu"), ToggleSidebar),
         MenuItem::action(t!("Gizli öğeleri göster/gizle"), ToggleHidden),
+        MenuItem::separator(),
+        MenuItem::action(t!("Çift panel"), ToggleDualPane),
         MenuItem::separator(),
         MenuItem::action(t!("Yenile"), Refresh),
         MenuItem::action(t!("Tam ekran"), ToggleFullscreen),

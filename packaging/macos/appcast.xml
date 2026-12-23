@@ -2,53 +2,44 @@
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
 --><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
-    <title>Brysk updates</title>
-    <link>https://github.com/rexmont/brysk/releases</link>
-    <description>Signed macOS updates for Brysk.</description>
+    <title>Çanta updates</title>
+    <link>https://github.com/pishguy/chanta/releases</link>
+    <description>Signed macOS updates for Çanta.</description>
     <item>
-      <title>Brysk 0.1.2</title>
-      <pubDate>Wed, 18 Nov 2026 22:15:56 GMT</pubDate>
-      <sparkle:version>6</sparkle:version>
-      <sparkle:shortVersionString>0.1.2</sparkle:shortVersionString>
+      <title>Çanta 0.2.2</title>
+      <pubDate>Tue, 22 Dec 2026 15:48:15 GMT</pubDate>
+      <sparkle:version>8</sparkle:version>
+      <sparkle:shortVersionString>0.2.2</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <description sparkle:descriptionFormat="plain-text">- Pin the user's home directory below Applications.
-- Show online volumes mounted by third-party apps.</description>
-      <sparkle:fullReleaseNotesLink>https://github.com/rexmont/brysk/releases/tag/v0.1.2</sparkle:fullReleaseNotesLink>
-      <enclosure url="https://github.com/rexmont/brysk/releases/download/v0.1.2/Brysk-0.1.2.dmg" length="78963557" type="application/octet-stream" sparkle:edSignature="o9SRkgLsXCLNjgcoZCY0lXkE7KEjftSJsvx6fEyDJopxXL0MrzE27ODTt2zsZp1ZtDQ30RB6GvUiiSbOMbPUDg=="></enclosure>
+      <description sparkle:descriptionFormat="plain-text"># v0.2.2
+
+- Fixed file drag and drop across apps: press and hold a file, press Cmd (Cmd+Tab) and drop it into another app. A native macOS drag session now starts on Cmd or window deactivation instead of waiting for a mouse move outside the window (vendored GPUI patch, see `vendor/gpui-pre/FORK.md`).
+- Fixed Settings scrolling lag: the installed font list and DirectLook look settings are cached instead of rebuilt on every drawn frame.
+- Fixed DirectLook's image thumbnail strip showing an empty placeholder under the current picture.
+- Fixed previews getting stuck on an old DirectLook helper: a helper from a deleted or replaced app copy is now detected as stale even when its binary path no longer exists.
+- Moved the interface font settings to the DirectLook section of Settings and removed the duplicate DirectLook text font controls.</description>
+      <sparkle:fullReleaseNotesLink>https://github.com/pishguy/chanta/releases/tag/v0.2.2</sparkle:fullReleaseNotesLink>
+      <enclosure url="https://github.com/pishguy/chanta/releases/download/v0.2.2/Chanta-0.2.2.dmg" length="73425091" type="application/octet-stream" sparkle:edSignature="YLLCMV1x/D9S4EZzJLtDgBSTLRtOQZPbE7qI22VI8ZWK+tMnMvC3qskWW4xiEMuvDTz2145qn8sPYqxkpKEECg=="></enclosure>
     </item>
     <item>
-      <title>Brysk 0.1.1</title>
-      <pubDate>Wed, 18 Nov 2026 19:14:58 GMT</pubDate>
-      <sparkle:version>5</sparkle:version>
-      <sparkle:shortVersionString>0.1.1</sparkle:shortVersionString>
+      <title>Çanta 0.2.1</title>
+      <pubDate>Tue, 22 Dec 2026 07:01:47 GMT</pubDate>
+      <sparkle:version>7</sparkle:version>
+      <sparkle:shortVersionString>0.2.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <description sparkle:descriptionFormat="plain-text">Minor fixes.</description>
-      <sparkle:fullReleaseNotesLink>https://github.com/rexmont/brysk/releases/tag/v0.1.1</sparkle:fullReleaseNotesLink>
-      <enclosure url="https://github.com/rexmont/brysk/releases/download/v0.1.1/Brysk-0.1.1.dmg" length="78736297" type="application/octet-stream" sparkle:edSignature="JqRb4rf8zzR5jkxYSz3NNAY0uCWDzdEWwydHveBmMEo4geTPpw68UX6YV84UAIA2rsZqADeTD1qJtjd0l4QZBg=="></enclosure>
-    </item>
-    <item>
-      <title>Brysk 0.1.0</title>
-      <pubDate>Wed, 18 Nov 2026 18:38:30 GMT</pubDate>
-      <sparkle:version>4</sparkle:version>
-      <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <description sparkle:descriptionFormat="plain-text">Initial release of Brysk, a Rust file manager extensively reworked and extended for macOS.
+      <description sparkle:descriptionFormat="plain-text"># v0.2.1
 
-- Native macOS menus, Command shortcuts, dialogs, sharing and permission onboarding.
-- Tabs, split panes, multiple views, Finder-style file operations and drag previews.
-- DirectLook previews for images, video, PDFs, text and archives, with sharper image loading.
-- Fast name search, asynchronous listing and thumbnails, and memory/performance improvements.
-- Optional Finder Dock-click replacement that works after Quit through a small background helper.
-- Signed in-app updates, HyperSearch, and an optional menu-bar icon (off by default).
-
-Download: Developer ID-signed and notarized universal DMG for Apple silicon and Intel. Requires macOS 13 or later.
-
-Based on rustyfiles by Özer Güzel, with extensive macOS-specific changes. See the README for features and known limits.</description>
-      <sparkle:fullReleaseNotesLink>https://github.com/rexmont/brysk/releases/tag/v0.1.0</sparkle:fullReleaseNotesLink>
-      <enclosure url="https://github.com/rexmont/brysk/releases/download/v0.1.0/Brysk-0.1.0.dmg" length="78716814" type="application/octet-stream" sparkle:edSignature="YPPazCA0mVKE5r4F+HamT/wvbZK2Tuq4KuQmDxccSUYLXK2ASLU8eyli1LnyuPW6MMhynOS2iJcvrvqdt2zOCA=="></enclosure>
+- Added Aero theme option in Appearance and made it the default.
+- Restored transfer/copy dialog as default progress view.
+- Fixed dashboard removable-device context menu (Eject) on macOS volumes under `/Volumes`.
+- Added plain-text file paths to clipboard when copying files (paste paths in text editors).
+- Updated About page (brysk upstream link, pishguy.ir, ntfs in third-party libraries).
+- Updated README screenshots.</description>
+      <sparkle:fullReleaseNotesLink>https://github.com/pishguy/chanta/releases/tag/v0.2.1</sparkle:fullReleaseNotesLink>
+      <enclosure url="https://github.com/pishguy/chanta/releases/download/v0.2.1/Chanta-0.2.1.dmg" length="72832490" type="application/octet-stream" sparkle:edSignature="1NMbuP+Pzx22Bo9Bh2GiVkKTmnpS1MPyHJAJXw8srzugL1eN8XcQeCNVMFvorKB5oldHUepTJKdlXnUAX6kPCQ=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: JwQ//2JuTxYmBqWBR2uDeNsu/vFdB309KBR+Gp3NNYk1GbbMz/0ynjA7sDa5Q06dmRujxSAXF+xK30Vf/M1UCg==
-length: 3828
+edSignature: a6SUF/AjxUNjwW/AOueGgaWMgjjGIkH+s7qXFNkBNfSeVTf7VeiwkkMfTbqwQxXGoAe1k5BT4ql9pLT2fpgyAA==
+length: 3368
 -->

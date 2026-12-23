@@ -1,7 +1,9 @@
-Brysk
+Çanta
 =====
 
-Brysk is a macOS fork of rustyfiles.
+Çanta is a macOS file manager and an enhanced fork of rexmont/chanta, which in turn
+is a macOS fork of rustyfiles. Çanta keeps the original MIT licence and copyright
+notices; its own changes are distributed under the MIT License as well.
 
 Original project
 ----------------
@@ -9,25 +11,41 @@ rustyfiles
 Copyright (c) 2026 Özer Güzel (gelenmedya)
 https://github.com/gelenmedya/rustyfiles
 
-The original project and this fork are distributed under the MIT License. The
-full permission notice is in LICENSE, which is included with this source tree
-and in every Brysk.app bundle.
+The original project, the Chanta fork and this fork are distributed under the MIT
+License. The full permission notice is in LICENSE, which is included with this
+source tree and in every Çanta.app bundle.
 
-Modifications for Brysk
------------------------
-Brysk's changes are distributed under the MIT License by the Brysk project.
+Çanta's inspiration and base
+----------------------------
+Chanta
 https://github.com/rexmont/brysk
 
-Brysk is not affiliated with or endorsed by the original author. The original
-copyright notice and the MIT permission notice must be kept in copies and
+Çanta is inspired by and built on the macOS work of Chanta. Çanta is not affiliated
+with or endorsed by Chanta's authors or the original rustyfiles author. The original
+copyright notices and the MIT permission notice must be kept in copies and
 substantial portions of the software.
+
+Modifications for Çanta
+-----------------------
+Çanta adds its own interface and macOS features, including the Aero glass look,
+embedded NTFS read/write mounting, network discovery, transfer dialogs, split
+panes, the terminal panel and Sparkle-based updates, under the MIT License.
+https://github.com/pishguy/chanta
 
 macOS software updates
 ----------------------
-Brysk bundles Sparkle 2.10.1, the open-source software update framework for macOS.
+Çanta bundles Sparkle 2.10.1, the open-source software update framework for macOS.
 https://github.com/sparkle-project/Sparkle
-Sparkle's full licence and third-party notices accompany Brysk in
+Sparkle's full licence and third-party notices accompany Çanta in
 Contents/Resources/Sparkle-LICENSE and inside Sparkle.framework.
+
+NTFS mounting
+-------------
+Çanta embeds the ntfsmac runtime (CLI, helper and Linux guest) so NTFS volumes can
+be mounted read/write without a separate installation. The runtime and its
+third-party components are covered by ntfsmac's MIT licence and notices, included
+in Contents/Resources/ntfs/LICENSE and Contents/Resources/ntfs/THIRD_PARTY_LICENSES.md.
+https://github.com/khr898/ntfsmac
 
 Finder Dock-click integration
 -----------------------------

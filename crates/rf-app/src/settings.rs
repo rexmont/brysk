@@ -1,8 +1,8 @@
-//! Persistent user settings (`~/Library/Application Support/Brysk/settings.toml` on macOS,
-//! `%APPDATA%\Brysk\settings.toml` on Windows) as a GPUI global.
+//! Persistent user settings (`~/Library/Application Support/Chanta/settings.toml` on macOS,
+//! `%APPDATA%\Chanta\settings.toml` on Windows) as a GPUI global.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,9 @@ use crate::i18n::Lang;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemePref {
+    /// Aero glass theme (default).
     #[default]
+    Aero,
     System,
     Light,
     Dark,
@@ -61,7 +63,6 @@ impl CopyVerify {
 #[serde(rename_all = "lowercase")]
 pub enum TransferProgress {
     /// A strip in the status bar of every window.
-    #[default]
     StatusBar,
     /// A card at the bottom right corner of the window's content.
     #[serde(rename = "card")]
@@ -69,6 +70,11 @@ pub enum TransferProgress {
     /// Only in the Status Center (how it was before).
     #[serde(rename = "statuscenter")]
     StatusCenter,
+    /// A Windows 7 style dialog in the middle of the window: every running transfer in one
+    /// panel, with its bars, speed chart, places and pause.
+    #[default]
+    #[serde(rename = "dialog")]
+    Dialog,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -410,6 +416,9 @@ pub struct Settings {
     /// The last searches run with Enter (newest first, ten at most): offered under the empty
     /// search box.
     pub search_history: Vec<String>,
+    /// Apps picked for "Open with", per file extension (lower case, newest first): the submenu
+    /// offers them before the ones configured in Settings > File types.
+    pub open_with_history: std::collections::BTreeMap<String, Vec<String>>,
     /// Buttons of the command bar that are hidden ("new", "cut", "copy", "paste", "rename",
     /// "share", "delete", "props", "filter", "sort", "view", "preview").
     pub toolbar_hidden: Vec<String>,
@@ -442,19 +451,23 @@ pub struct Settings {
     /// The macOS home folder was pinned below Applications once; later changes are kept.
     #[serde(default)]
     pub home_pinned: bool,
+
+    /// One-time migration: switch old default transfer progress (StatusBar) to Dialog.
+    #[serde(default)]
+    pub transfer_dialog_defaulted: bool,
     /// Folder aliases: `@name` in the address box (Files' folder aliases).
     pub folder_aliases: std::collections::BTreeMap<String, PathBuf>,
     /// The drives that are not listed (the sidebar, the Home page, the address bar's list of drives), as letters ("V"). A drive
     /// Explorer hides by its own policy is hidden too, without being named here (`rf_win::drives::visible_drives`). Windows only:
     /// macOS volumes are mount points, and the hidden-drives card is not shown there.
     pub hidden_drives: Vec<String>,
-    /// The accent colour of Brysk as "#RRGGBB"; empty: the system's own accent (Windows' Settings > Appearance, macOS' System
+    /// The accent colour of Çanta as "#RRGGBB"; empty: the system's own accent (Windows' Settings > Appearance, macOS' System
     /// Settings > Appearance).
     pub accent_color: String,
     /// The user's own programs for kinds of files (Settings > File types; `rf_core::openrules`): the first program of a list opens
-    /// such a file on a double click, all of them stand first under "Open with". Only Brysk follows them.
+    /// such a file on a double click, all of them stand first under "Open with". Only Çanta follows them.
     pub open_rules: Vec<rf_core::openrules::OpenRule>,
-    /// Closing the last window keeps Brysk running: the next window opens instantly.
+    /// Closing the last window keeps Çanta running: the next window opens instantly.
     pub run_in_background: bool,
     /// macOS only: show the menu-bar icon independently of background mode. Opt-in.
     pub show_menu_bar_icon: bool,
@@ -462,7 +475,7 @@ pub struct Settings {
     pub finder_dock_redirect: bool,
     /// Status bar: listing time and the GPU/CPU renderer badge (developer info).
     pub show_perf_info: bool,
-    /// A notification when a long operation finishes while Brysk is not in front (Windows only: `rf-mac`'s notification call is
+    /// A notification when a long operation finishes while Çanta is not in front (Windows only: `rf-mac`'s notification call is
     /// still a stub).
     pub notify_long_ops: bool,
     /// Updates (GitHub Releases) are looked for and downloaded in the background.
@@ -486,7 +499,7 @@ pub struct Settings {
     pub adaptive_offered: bool,
     pub show_extensions: bool,
     /// Custom shortcuts: keystroke → action, e.g. `"ctrl-k" = "NewFolder"` (names as in the
-    /// command palette's actions; `Brysk::` prefix optional). Applied at startup.
+    /// command palette's actions; `Çanta::` prefix optional). Applied at startup.
     pub keybindings: std::collections::BTreeMap<String, String>,
     /// Last window placement: [x, y, width, height, maximized (0/1)].
     pub window: Option<[f32; 5]>,
@@ -512,6 +525,34 @@ pub struct Settings {
     pub show_scrollbar: bool,
     pub animations: AnimPref,
     pub backdrop: BackdropPref,
+    /// Windows 7 Aero glass look: a frosted glass window frame and header, with our own Windows 7
+    /// caption buttons instead of the system's. `None` = the platform's default (on for macOS).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aero7: Option<bool>,
+    /// Windows 7 Aero glass strength (0..=100): how much of the desktop shows through the window
+    /// veil and the sidebar glass. `None` = the default (`AERO_GLASS_DEFAULT`): 0 is solid, 100
+    /// is the clearest glass.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aero_glass: Option<u8>,
+    /// Blur of the Aero glass (0..=100): 0 is no blur, 50 is the system's own, 100 twice that.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aero_blur: Option<u8>,
+    /// Opacity of the Aero window's glass surfaces (0..=100): a multiplier over the strength's
+    /// alphas, 100 the look the strength gives, 0 a fully see-through window.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aero_opacity: Option<u8>,
+    /// Aero window/sidebar tint (0xRRGGBB): `None` = the Aero blue (`0x22364B` dark, `0xAFD3F3`
+    /// light).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aero_color: Option<u32>,
+    /// Aero command bar gradient top color (0xRRGGBB): `#73A8B8` by default.
+    // (not an Option: the two ends of the gradient are always both in the file, so a save from
+    // another process can never drop one of them as "set back to its default")
+    #[serde(default = "default_aero_bar_top")]
+    pub aero_bar_top: u32,
+    /// Aero command bar gradient bottom color (0xRRGGBB): `#125C77` by default.
+    #[serde(default = "default_aero_bar_bottom")]
+    pub aero_bar_bottom: u32,
     /// Background tint color (0xRRGGBB), `None` = the backdrop as is.
     pub tint: Option<u32>,
     pub background_image: Option<PathBuf>,
@@ -529,6 +570,25 @@ pub struct Settings {
     pub hg_freeze_behind: bool,
     /// UI font family; `None` = Segoe UI Variable / system.
     pub font: Option<String>,
+    /// UI text size in points; `None` = the theme's own (16).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<u32>,
+    /// The text colour of the interface (0xRRGGBB): `None` = the theme's own (white on the dark
+    /// themes, near-black on the light one).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_color: Option<u32>,
+    /// A font file the user added (copied into the app's `fonts` folder), loaded at startup
+    /// so `font` stays available after a restart.
+    pub custom_font: Option<std::path::PathBuf>,
+    /// The terminal panel's font family; `None` = Menlo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terminal_font: Option<String>,
+    /// The terminal panel's text size in points; `None` = 12.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terminal_font_size: Option<u32>,
+    /// The terminal panel's height in px (its top edge is dragged); `None` = 24 rows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terminal_height: Option<u32>,
     pub show_toolbar: bool,
     pub show_statusbar: bool,
 
@@ -570,6 +630,9 @@ pub struct Settings {
     /// Our own parallel engine for copies, moves to other drives and permanent deletes
     /// (off: Windows' engine for everything, like Explorer).
     pub fast_file_ops: bool,
+    /// Mounts NTFS volumes read/write through `ntfsmac` when they are plugged in (macOS mounts
+    /// them read-only). The administrator is asked once per mount; macOS only.
+    pub auto_mount_ntfs: bool,
     /// Check copies after writing them.
     pub copy_verify: CopyVerify,
     /// Copy speed limit in MB/s (0 = none).
@@ -607,7 +670,7 @@ pub struct Settings {
     pub show_flatten: bool,
 
     // ---- DirectLook (Hızlı Bakış, ayrı program): ayarları kendi dosyasında (`look::config`)
-    /// DirectLook kullanılsın mı (kapalıyken Brysk onu başlatmaz, Boşluk bir şey yapmaz).
+    /// DirectLook kullanılsın mı (kapalıyken Çanta onu başlatmaz, Boşluk bir şey yapmaz).
     pub directlook_enabled: bool,
 
     // ---- Quick search (quick_search.rs)
@@ -622,8 +685,8 @@ pub struct Settings {
     /// "Add an option to show/hide recent searches").
     pub quick_search_recent: bool,
 
-    // ---- Dock (dock/: `Brysk --dock`, a separate process; experimental)
-    /// The dock runs: started with Brysk and when this is switched on, stopped when it is switched off.
+    // ---- Dock (dock/: `Çanta --dock`, a separate process; experimental)
+    /// The dock runs: started with Çanta and when this is switched on, stopped when it is switched off.
     pub dock_enabled: bool,
     /// The dock keeps other windows from going under it (it registers as an application desktop toolbar).
     pub dock_reserve: bool,
@@ -688,7 +751,7 @@ pub struct Settings {
     /// With a dock on every monitor: whether every dock shows every running app, or an app only where its window is.
     pub dock_apps_where: DockAppsWhere,
 
-    // ---- The dock's parts (shell/: `Brysk --shell`, the dock's process). ONE switch starts them all: `dock_enabled` (Settings ->
+    // ---- The dock's parts (shell/: `Çanta --shell`, the dock's process). ONE switch starts them all: `dock_enabled` (Settings ->
     // Dock). These five are the parts' own values, kept in the file under their old names as TROUBLESHOOTING OVERRIDES that the page
     // shows no switch for: a part runs when `dock_enabled` is on AND its own value is not false (`dock/parts.rs` is the rule). Their
     // default is true. Files written before the one switch hold `false` here (the old default was written into every saved file):
@@ -696,10 +759,10 @@ pub struct Settings {
     /// Our desktop (the wallpaper, the icons) is drawn over Explorer's, one window per monitor, while the shell host runs. Explorer's
     /// desktop stays underneath and is visible again when the host stops.
     pub shell_desktop_cover: bool,
-    /// A tap of the Windows key alone opens Brysk' Start panel instead of Windows' (the shell host listens to the keyboard with a
+    /// A tap of the Windows key alone opens Çanta' Start panel instead of Windows' (the shell host listens to the keyboard with a
     /// system-wide hook while this or `shell_own_switcher` runs; see `shell/keylayer.rs`).
     pub shell_win_key: bool,
-    /// Alt+Tab opens Brysk' window switcher instead of Windows' (same hook).
+    /// Alt+Tab opens Çanta' window switcher instead of Windows' (same hook).
     pub shell_own_switcher: bool,
     /// The shell host owns a window of class `Shell_TrayWnd` in front of Explorer's, takes the icons programs send to the notification
     /// area, and passes every message on to Explorer's own window unchanged (see `shell/trayhost.rs`, `docs/design/tray-host.md`).
@@ -738,7 +801,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            theme: ThemePref::System,
+            theme: ThemePref::Aero,
             language: Lang::System,
             default_view: DefaultView::Adaptive,
             show_hidden: false,
@@ -750,6 +813,7 @@ impl Default for Settings {
             home_hidden: Vec::new(),
             recent_cleared_ms: 0,
             search_history: Vec::new(),
+            open_with_history: Default::default(),
             toolbar_hidden: Vec::new(),
             toolbar_extra: Vec::new(),
             preview_width: 300.,
@@ -764,6 +828,7 @@ impl Default for Settings {
             pinned: None,
             apps_pinned: false,
             home_pinned: false,
+            transfer_dialog_defaulted: false,
             folder_aliases: Default::default(),
             hidden_drives: Vec::new(),
             accent_color: String::new(),
@@ -797,6 +862,13 @@ impl Default for Settings {
             show_scrollbar: true,
             animations: AnimPref::System,
             backdrop: BackdropPref::Mica,
+            aero7: None,
+            aero_glass: None,
+            aero_blur: None,
+            aero_opacity: None,
+            aero_color: None,
+            aero_bar_top: AERO_BAR_TOP_DEFAULT,
+            aero_bar_bottom: AERO_BAR_BOTTOM_DEFAULT,
             tint: None,
             background_image: None,
             background_opacity: 0.2,
@@ -807,6 +879,12 @@ impl Default for Settings {
             hg_surface: HG_DEFAULT[4],
             hg_freeze_behind: false,
             font: None,
+            font_size: None,
+            text_color: None,
+            custom_font: None,
+            terminal_font: None,
+            terminal_font_size: None,
+            terminal_height: None,
             show_toolbar: true,
             show_statusbar: true,
             sync_layout: false,
@@ -832,9 +910,10 @@ impl Default for Settings {
             calculate_folder_sizes: false,
             folder_size_on_disk: false,
             fast_file_ops: true,
+            auto_mount_ntfs: true,
             copy_verify: CopyVerify::Off,
             copy_speed_limit: 0,
-            transfer_progress: TransferProgress::StatusBar,
+            transfer_progress: TransferProgress::Dialog,
             thumb_cache_mb: None,
             show_libraries: false,
             sidebar_tree: false,
@@ -911,6 +990,116 @@ static THEME: AtomicU8 = AtomicU8::new(0);
 /// The surface value (0..=100) the palette reads on every call, cheaper than the settings struct.
 static HG_SURFACE: AtomicU8 = AtomicU8::new(HG_DEFAULT[4]);
 static SOLID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Windows 7 Aero look: 0 = unset (macOS on, elsewhere off), 1 = on, 2 = off.
+static AERO7: AtomicU8 = AtomicU8::new(0);
+/// The Aero glass strength the slider starts at (0..=100): the shipped veil, not too clear.
+pub const AERO_GLASS_DEFAULT: u8 = 30;
+/// The Aero glass strength setting, read on every palette build: 0..=100.
+static AERO_GLASS: AtomicU8 = AtomicU8::new(AERO_GLASS_DEFAULT);
+/// Blur and opacity (see [`aero_blur`], [`aero_opacity`]): 50 is the system's blur, 100 the full glass.
+pub const AERO_BLUR_DEFAULT: u8 = 50;
+pub const AERO_OPACITY_DEFAULT: u8 = 100;
+static AERO_BLUR: AtomicU8 = AtomicU8::new(AERO_BLUR_DEFAULT);
+static AERO_OPACITY: AtomicU8 = AtomicU8::new(AERO_OPACITY_DEFAULT);
+
+/// The Windows 7 Aero glass strength (0..=100) the palette reads: how clear the window veil and
+/// the sidebar glass are.
+pub fn aero_glass() -> u8 {
+    AERO_GLASS.load(Ordering::Relaxed).min(100)
+}
+
+/// The Aero glass blur (0..=100): the backdrop's Gaussian radius as a share of the system's
+/// own 30 (50 = the system look, 100 = twice of it, 0 = none).
+pub fn aero_blur() -> u8 {
+    AERO_BLUR.load(Ordering::Relaxed).min(100)
+}
+
+/// The Aero window's glass opacity (0..=100), a multiplier over the strength's alphas.
+pub fn aero_opacity() -> u8 {
+    AERO_OPACITY.load(Ordering::Relaxed).min(100)
+}
+
+/// The text colour the palette reads (0xRRGGBB); `u32::MAX` = the theme's own.
+static TEXT_COLOR: AtomicU32 = AtomicU32::new(u32::MAX);
+
+/// The user's text colour, `None` for the theme's own.
+pub fn text_color() -> Option<u32> {
+    match TEXT_COLOR.load(Ordering::Relaxed) {
+        u32::MAX => None,
+        c => Some(c & 0xFFFFFF),
+    }
+}
+
+/// The default Aero command bar gradient (top and bottom).
+pub const AERO_BAR_TOP_DEFAULT: u32 = 0x73A8B8;
+pub const AERO_BAR_BOTTOM_DEFAULT: u32 = 0x125C77;
+
+fn default_aero_bar_top() -> u32 {
+    AERO_BAR_TOP_DEFAULT
+}
+
+fn default_aero_bar_bottom() -> u32 {
+    AERO_BAR_BOTTOM_DEFAULT
+}
+
+// The user's Aero colors (0xRRGGBB); `u32::MAX` = unset (the palette/command bar uses its default).
+static AERO_COLOR: AtomicU32 = AtomicU32::new(u32::MAX);
+static AERO_BAR_TOP: AtomicU32 = AtomicU32::new(u32::MAX);
+static AERO_BAR_BOTTOM: AtomicU32 = AtomicU32::new(u32::MAX);
+
+/// The Aero window/sidebar tint the palette reads, `None` for the default Aero blue.
+pub fn aero_color() -> Option<u32> {
+    match AERO_COLOR.load(Ordering::Relaxed) {
+        u32::MAX => None,
+        c => Some(c & 0xFFFFFF),
+    }
+}
+
+/// The Aero command bar gradient top color (`#73A8B8` by default).
+pub fn aero_bar_top() -> u32 {
+    match AERO_BAR_TOP.load(Ordering::Relaxed) {
+        u32::MAX => AERO_BAR_TOP_DEFAULT,
+        c => c & 0xFFFFFF,
+    }
+}
+
+/// The Aero command bar gradient bottom color (`#125C77` by default).
+pub fn aero_bar_bottom() -> u32 {
+    match AERO_BAR_BOTTOM.load(Ordering::Relaxed) {
+        u32::MAX => AERO_BAR_BOTTOM_DEFAULT,
+        c => c & 0xFFFFFF,
+    }
+}
+
+/// Whether the Windows 7 Aero glass look is on (macOS only: other platforms keep their chrome).
+pub fn aero7_active() -> bool {
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    // Aero theme selection forces the Aero glass look on.
+    if theme_override() == ThemePref::Aero {
+        return true;
+    }
+    match AERO7.load(Ordering::Relaxed) {
+        1 => true,
+        2 => false,
+        _ => true,
+    }
+}
+
+/// Whether the Appearance page's Aero switch shows as on: macOS follows the setting when the user
+/// made a choice there (the label matters even on a platform where the look is not drawn).
+pub fn aero7_setting() -> bool {
+    match AERO7.load(Ordering::Relaxed) {
+        1 => true,
+        2 => false,
+        _ => cfg!(target_os = "macos"),
+    }
+}
+
+pub fn aero7_default() -> bool {
+    cfg!(target_os = "macos")
+}
 
 static ANIM: AtomicU8 = AtomicU8::new(0);
 
@@ -949,6 +1138,7 @@ pub fn theme_override() -> ThemePref {
         1 => ThemePref::Light,
         2 => ThemePref::Dark,
         3 => ThemePref::Black,
+        4 => ThemePref::Aero,
         _ => ThemePref::System,
     }
 }
@@ -1080,6 +1270,14 @@ impl Settings {
                 self.home_pinned = true;
             }
         }
+
+        // Make transfer dialog the default for existing installs that still have the old default.
+        if !self.transfer_dialog_defaulted {
+            if self.transfer_progress == TransferProgress::StatusBar {
+                self.transfer_progress = TransferProgress::Dialog;
+            }
+            self.transfer_dialog_defaulted = true;
+        }
         // "details" was the default before 0.3.3, so it says nothing about a choice: move it
         // once to "adaptive" (plain folders still open as details). Grid and columns stay.
         if !self.adaptive_offered {
@@ -1190,6 +1388,21 @@ impl Settings {
         });
         rf_core::format::set_decimal_sizes(self.decimal_sizes);
         SOLID.store(self.backdrop == BackdropPref::Solid, Ordering::Relaxed);
+        AERO7.store(
+            match self.aero7 {
+                Some(true) => 1,
+                Some(false) => 2,
+                None => 0,
+            },
+            Ordering::Relaxed,
+        );
+        AERO_GLASS.store(self.aero_glass.unwrap_or(AERO_GLASS_DEFAULT).min(100), Ordering::Relaxed);
+        AERO_BLUR.store(self.aero_blur.unwrap_or(AERO_BLUR_DEFAULT).min(100), Ordering::Relaxed);
+        AERO_OPACITY.store(self.aero_opacity.unwrap_or(AERO_OPACITY_DEFAULT).min(100), Ordering::Relaxed);
+        TEXT_COLOR.store(self.text_color.map(|c| c & 0xFFFFFF).unwrap_or(u32::MAX), Ordering::Relaxed);
+        AERO_COLOR.store(self.aero_color.map(|c| c & 0xFFFFFF).unwrap_or(u32::MAX), Ordering::Relaxed);
+        AERO_BAR_TOP.store(self.aero_bar_top & 0xFFFFFF, Ordering::Relaxed);
+        AERO_BAR_BOTTOM.store(self.aero_bar_bottom & 0xFFFFFF, Ordering::Relaxed);
         ANIM.store(self.animations as u8, Ordering::Relaxed);
         // HyperGlass: the engine redraws every glass window once when the look changes, and does nothing for the same look again
         HG_SURFACE.store(self.hg_surface.min(100), Ordering::Relaxed);
@@ -1202,6 +1415,7 @@ impl Settings {
                 ThemePref::Light => 1,
                 ThemePref::Dark => 2,
                 ThemePref::Black => 3,
+                ThemePref::Aero => 4,
             },
             Ordering::Relaxed,
         );
@@ -1235,13 +1449,115 @@ impl Settings {
 /// What this process last knew the settings file to hold (see [`Settings::save`]); `None` before the first `load`.
 static BASELINE: crate::settings_merge::BaselineCell = parking_lot::Mutex::new(None);
 
+/// The family of the font file the user added, as the text system knows it: set when it is
+/// registered, and offered by the font list (so it can be picked again after another choice).
+static CUSTOM_FAMILY: parking_lot::Mutex<Option<String>> = parking_lot::Mutex::new(None);
+
+/// Bumped whenever a font is added to the text system: the font list the settings page shows is
+/// cached against it (enumerating every installed family on macOS takes long enough to stall a
+/// scroll when it is done on every drawn frame).
+static FONTS_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// The generation of the installed font list (see [`FONTS_GEN`]).
+pub fn fonts_generation() -> u64 {
+    FONTS_GEN.load(Ordering::Relaxed)
+}
+
+fn fonts_changed() {
+    FONTS_GEN.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The added font's family, `None` when none was added (or it could not be read).
+pub fn custom_font_family() -> Option<String> {
+    CUSTOM_FAMILY.lock().clone()
+}
+
+/// A font file's family name (its name table), `None` for a file that is not a font.
+fn font_family(bytes: &[u8]) -> Option<String> {
+    let face = ttf_parser::Face::parse(bytes, 0).ok()?;
+    face.names().into_iter().find(|n| n.name_id == ttf_parser::name_id::FAMILY).and_then(|n| n.to_string()).filter(|f| !f.is_empty())
+}
+
+/// The family the text system knows a font file by: its name-table family when that is a family
+/// there, else the longest listed family the name starts with ("AradFD" for "AradFD Medium": the
+/// style is part of the name table's family name, not of the system's).
+fn resolved_family(cx: &App, family: &str) -> String {
+    let all = cx.text_system().all_font_names();
+    if all.iter().any(|f| f == family) {
+        return family.to_string();
+    }
+    let tokens: Vec<&str> = family.split_whitespace().collect();
+    for n in (1..tokens.len()).rev() {
+        let candidate = tokens[..n].join(" ");
+        if all.iter().any(|f| *f == candidate) {
+            return candidate;
+        }
+    }
+    family.to_string()
+}
+
+/// Loads the font file the user added, so the chosen family resolves after a restart.
+pub fn load_custom_font(cx: &mut App) {
+    let Some(path) = cx.global::<Settings>().custom_font.clone() else { return };
+    match std::fs::read(&path) {
+        Ok(bytes) => {
+            if let Err(e) = cx.text_system().add_fonts(vec![std::borrow::Cow::Owned(bytes.clone())]) {
+                log::warn!("custom font {}: {e}", path.display());
+            }
+            if let Some(raw) = font_family(&bytes) {
+                let f = resolved_family(cx, &raw);
+                // an older setting kept the name table's family ("AradFD Medium"), which the
+                // text system does not know: move it to the family it lists ("AradFD"), silently
+                // (the next save writes it)
+                if cx.global::<Settings>().font.as_deref() == Some(raw.as_str()) && f != raw {
+                    cx.update_global::<Settings, _>(|s, _| s.font = Some(f.clone()));
+                }
+                *CUSTOM_FAMILY.lock() = Some(f);
+            }
+            fonts_changed();
+        }
+        Err(e) => log::warn!("custom font {}: {e}", path.display()),
+    }
+}
+
+/// Registers a font file the user picked, keeps a copy in the app's folder (so the choice
+/// survives the original moving) and makes its family the UI font.
+pub fn add_custom_font(cx: &mut App, path: &std::path::Path) {
+    let Ok(bytes) = std::fs::read(path) else { return };
+    let Some(family) = font_family(&bytes) else {
+        log::warn!("custom font: {} is not a font", path.display());
+        return;
+    };
+    if let Err(e) = cx.text_system().add_fonts(vec![std::borrow::Cow::Owned(bytes)]) {
+        log::warn!("custom font: {e}");
+        return;
+    }
+    // the family the system lists (a file's name table may carry the style in its family name)
+    let family = resolved_family(cx, &family);
+    *CUSTOM_FAMILY.lock() = Some(family.clone());
+    fonts_changed();
+    let saved = app_dir().and_then(|d| {
+        let dir = d.join("fonts");
+        std::fs::create_dir_all(&dir).ok()?;
+        let clean: String = family.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+        let dest = dir.join(format!("{clean}{ext}"));
+        std::fs::copy(path, &dest).ok()?;
+        Some(dest)
+    });
+    update(cx, |s| {
+        s.font = Some(family.clone());
+        s.custom_font = saved;
+    });
+}
+
 /// Keeps gpui-component widgets (inputs, menus) in the same light/dark mode as our palette.
 pub fn apply_component_theme(cx: &mut App) {
     use gpui_kit::component::theme::{Theme, ThemeMode};
     match cx.global::<Settings>().theme {
         ThemePref::Light => Theme::change(ThemeMode::Light, None, cx),
         ThemePref::Dark | ThemePref::Black => Theme::change(ThemeMode::Dark, None, cx),
-        ThemePref::System => Theme::sync_system_appearance(None, cx),
+        ThemePref::System | ThemePref::Aero => Theme::sync_system_appearance(None, cx),
     }
     // The component root paints the theme background under every window; keep it clear so
     // the Mica backdrop shows through (our own surfaces bring their own fills).
@@ -1252,9 +1568,54 @@ pub fn apply_component_theme(cx: &mut App) {
     } else if std::path::Path::new(r"C:\Windows\Fonts\SegUIVar.ttf").exists() {
         Theme::update(cx, |t| t.font_family = "Segoe UI Variable Text".into());
     }
+    // the user's text size (the windows' rem size follows the theme, see `WindowState::prepare`)
+    if let Some(n) = cx.global::<Settings>().font_size {
+        Theme::update(cx, |t| t.font_size = gpui_kit::px(n.clamp(11, 24) as f32));
+    }
+    // DirectLook is a process of its own with its own copy of the settings: when the look
+    // changes (font, size, text color, theme), tell it to read them again, or its windows keep
+    // the old one until the whole app restarts.
+    thread_local! {
+        static LOOK_KEY: std::cell::RefCell<Option<(ThemePref, Option<String>, Option<u32>, Option<u32>)>> = const { std::cell::RefCell::new(None) };
+    }
+    let key = {
+        let s = cx.global::<Settings>();
+        (s.theme, s.font.clone(), s.font_size, s.text_color)
+    };
+    let changed = LOOK_KEY.with(|k| {
+        let mut k = k.borrow_mut();
+        let changed = k.as_ref().is_some_and(|old| *old != key);
+        *k = Some(key);
+        changed
+    });
+    if changed {
+        crate::look::ipc::send(crate::look::ipc::Msg::Reload, false);
+    }
 }
 
 /// Mutates the global settings, applies side effects, saves in the background and refreshes windows.
+/// The extension key of "Open with" history: lower case, empty for no extension.
+fn open_with_ext(path: &std::path::Path) -> Option<String> {
+    path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).filter(|e| !e.is_empty())
+}
+
+/// The apps used before for this file's type, newest first.
+pub fn open_with_recent(cx: &App, path: &std::path::Path) -> Vec<String> {
+    let Some(ext) = open_with_ext(path) else { return Vec::new() };
+    cx.global::<Settings>().open_with_history.get(&ext).cloned().unwrap_or_default()
+}
+
+/// Remembers an app chosen for "Open with" for the file's extension (five at most).
+pub fn remember_open_with(cx: &mut App, path: &std::path::Path, program: &str) {
+    let Some(ext) = open_with_ext(path) else { return };
+    update(cx, |s| {
+        let list = s.open_with_history.entry(ext).or_default();
+        list.retain(|a| a != program);
+        list.insert(0, program.to_string());
+        list.truncate(5);
+    });
+}
+
 pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     cx.update_global::<Settings, _>(|s, _| f(s));
     let s = cx.global::<Settings>().clone();
@@ -1309,12 +1670,12 @@ mod tests {
         let base = std::env::temp_dir().join(format!("rf-debug-settings-{}", std::process::id()));
         std::fs::create_dir_all(base.join("rustyfiles")).unwrap();
         std::fs::write(base.join("rustyfiles/settings.toml"), "legacy").unwrap();
-        assert_eq!(super::product_dir(base.clone(), "Brysk"), base.join("Brysk Debug"));
+        assert_eq!(super::product_dir(base.clone(), "Chanta"), base.join("Chanta Debug"));
         assert_eq!(std::fs::read_to_string(base.join("rustyfiles/settings.toml")).unwrap(), "legacy");
-        std::fs::create_dir_all(base.join("Brysk")).unwrap();
-        std::fs::write(base.join("Brysk/settings.toml"), "release").unwrap();
-        assert_eq!(super::product_dir(base.clone(), "Brysk"), base.join("Brysk Debug"));
-        assert_eq!(std::fs::read_to_string(base.join("Brysk/settings.toml")).unwrap(), "release");
+        std::fs::create_dir_all(base.join("Chanta")).unwrap();
+        std::fs::write(base.join("Chanta/settings.toml"), "release").unwrap();
+        assert_eq!(super::product_dir(base.clone(), "Chanta"), base.join("Chanta Debug"));
+        assert_eq!(std::fs::read_to_string(base.join("Chanta/settings.toml")).unwrap(), "release");
         assert_eq!(std::fs::read_to_string(base.join("rustyfiles/settings.toml")).unwrap(), "legacy");
         std::fs::remove_dir_all(base).unwrap();
     }
@@ -1454,16 +1815,16 @@ show_hidden = true").unwrap();
     }
 }
 
-/// Where data that can be rebuilt lives (remembered folder sizes): `~/Library/Application Support/Brysk` on macOS,
-/// `%LOCALAPPDATA%\Brysk` on Windows, or `RUSTYFILES_CONFIG_DIR` when set, so test copies keep their data apart.
+/// Where data that can be rebuilt lives (remembered folder sizes): `~/Library/Application Support/Chanta` on macOS,
+/// `%LOCALAPPDATA%\Chanta` on Windows, or `RUSTYFILES_CONFIG_DIR` when set, so test copies keep their data apart.
 pub fn local_data_dir() -> Option<std::path::PathBuf> {
     if let Some(d) = std::env::var_os("RUSTYFILES_CONFIG_DIR").filter(|d| !d.is_empty()) {
         return Some(std::path::PathBuf::from(d));
     }
-    dirs::data_local_dir().map(|d| product_dir(d, "Brysk"))
+    dirs::data_local_dir().map(|d| product_dir(d, "Chanta"))
 }
 
-/// `base/Brysk`, moving a `base/rustyfiles` from before the rename out of the way once.
+/// `base/Chanta`, moving a `base/rustyfiles` from before the rename out of the way once.
 fn product_dir(base: std::path::PathBuf, name: &str) -> std::path::PathBuf {
     if cfg!(all(target_os = "macos", debug_assertions)) {
         return base.join(format!("{name} Debug"));
@@ -1481,13 +1842,13 @@ fn product_dir(base: std::path::PathBuf, name: &str) -> std::path::PathBuf {
     dir
 }
 
-/// `~/Library/Application Support/Brysk` on macOS, `%APPDATA%\Brysk` on Windows, or `RUSTYFILES_CONFIG_DIR` when set (portable use,
+/// `~/Library/Application Support/Chanta` on macOS, `%APPDATA%\Chanta` on Windows, or `RUSTYFILES_CONFIG_DIR` when set (portable use,
 /// tests).
 pub fn app_dir() -> Option<std::path::PathBuf> {
     if let Some(d) = std::env::var_os("RUSTYFILES_CONFIG_DIR").filter(|d| !d.is_empty()) {
         return Some(std::path::PathBuf::from(d));
     }
-    dirs::config_dir().map(|d| product_dir(d, "Brysk"))
+    dirs::config_dir().map(|d| product_dir(d, "Chanta"))
 }
 
 #[cfg(test)]
@@ -1600,7 +1961,7 @@ theme = \"dark\"
 /// so it never competes with opening the window.
 fn sync_name_index(on: bool, excluded: &[String]) {
     use std::sync::atomic::{AtomicU8, Ordering};
-    // DirectLook reads these settings too: the index is Brysk' (a second indexer would walk
+    // DirectLook reads these settings too: the index is Çanta' (a second indexer would walk
     // every drive again and write the same index files)
     if crate::background::side_process() {
         return;
@@ -1644,9 +2005,9 @@ fn sync_name_index(on: bool, excluded: &[String]) {
         let dir = match std::env::var_os("RUSTYFILES_CONFIG_DIR") {
             Some(cfg) => std::path::PathBuf::from(cfg).join("index"),
             #[cfg(target_os = "macos")]
-            None => crate::settings::app_dir().map(|d| d.join("index")).unwrap_or_else(|| std::env::temp_dir().join("Brysk").join("index")),
+            None => crate::settings::app_dir().map(|d| d.join("index")).unwrap_or_else(|| std::env::temp_dir().join("Chanta").join("index")),
             #[cfg(not(target_os = "macos"))]
-            None => std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, std::path::PathBuf::from).join("Brysk").join("index"),
+            None => std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, std::path::PathBuf::from).join("Chanta").join("index"),
         };
         // RUSTYFILES_INDEX_ROOTS="E:\;F:\" picks the roots (testing)
         let roots = match std::env::var("RUSTYFILES_INDEX_ROOTS") {

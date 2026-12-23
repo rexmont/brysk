@@ -33,9 +33,9 @@ impl Drop for InstanceGuard {
 /// Separate default channels for debug and release; `RUSTYFILES_INSTANCE` can override either.
 pub fn instance_name() -> String {
     match std::env::var("RUSTYFILES_INSTANCE") {
-        Ok(n) if !n.is_empty() => format!("Brysk-{n}"),
-        _ if cfg!(debug_assertions) => "Brysk-Debug".to_string(),
-        _ => "Brysk".to_string(),
+        Ok(n) if !n.is_empty() => format!("Chanta-{n}"),
+        _ if cfg!(debug_assertions) => "Chanta-Debug".to_string(),
+        _ => "Chanta".to_string(),
     }
 }
 
@@ -77,7 +77,15 @@ pub(crate) fn process_is_stale(pid: i32, executable: &std::path::Path) -> Option
     if unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) } <= 0 { return None; }
     let path = std::ffi::CStr::from_bytes_until_nul(&path).ok()?;
     let running = std::path::Path::new(std::ffi::OsStr::from_bytes(path.to_bytes()));
-    if running.canonicalize().ok()? != executable.canonicalize().ok()? { return Some(true); }
+    // A helper whose own binary is gone (its .app was deleted or replaced while the helper kept
+    // running) or that runs from another copy is not this app's helper. It used to be compared
+    // with `?`, so a vanished path returned `None` ("unknown") and the stale helper kept the
+    // socket: every preview came from a build whose file no longer exists.
+    let same = match (running.canonicalize(), executable.canonicalize()) {
+        (Ok(r), Ok(e)) => r == e,
+        _ => false,
+    };
+    if !same { return Some(true); }
     let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
     let len = std::mem::size_of_val(&info) as i32;
     if unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, info.as_mut_ptr().cast(), len) } != len { return None; }
@@ -91,12 +99,12 @@ mod freshness_tests {
     #[cfg(debug_assertions)]
     #[test]
     fn debug_app_does_not_use_the_release_socket() {
-        assert_ne!(super::socket_path(&super::instance_name()), super::socket_path("Brysk"));
+        assert_ne!(super::socket_path(&super::instance_name()), super::socket_path("Chanta"));
     }
 
     #[test]
     fn finds_the_process_behind_a_live_helper_socket() {
-        let app = format!("brysk-freshness-test-{}", std::process::id());
+        let app = format!("chanta-freshness-test-{}", std::process::id());
         let path = super::socket_path(&app);
         let _cleanup = super::InstanceGuard::new(path.clone());
         let _listener = std::os::unix::net::UnixListener::bind(path).unwrap();

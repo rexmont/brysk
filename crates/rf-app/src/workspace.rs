@@ -16,7 +16,7 @@ use crate::folder_view::{FolderEvent, FolderView, ViewMode};
 use crate::image_cache::ImageCache;
 use crate::preview::Preview;
 use crate::places::{self, Places};
-use crate::theme::{self, Palette};
+use crate::theme::{self, Palette, hsla_deg};
 
 // the sidebar's folder tree (setting `sidebar_tree`): the view and the window's hooks for it
 #[path = "sidebar_tree.rs"]
@@ -131,6 +131,14 @@ pub struct Workspace {
     frame_dark: Option<(bool, WindowAppearance)>,
     /// Background material last applied to the window.
     applied_backdrop: Option<crate::settings::BackdropPref>,
+    /// Whether the Windows 7 Aero window material (clear window with a blur view, hidden traffic
+    /// lights, rounded content corners) was last applied.
+    aero_applied: Option<bool>,
+    /// The Aero blur last given to the window's backdrop.
+    blur_applied: Option<u8>,
+    /// Which pane the sidebar being drawn belongs to (the second sidebar of a split): its
+    /// location is highlighted, not the active pane's.
+    sidebar_drawn_for: Option<bool>,
     /// The backdrop setting last seen: a change of it lets Glass try again after a failure.
     backdrop_pref_seen: Option<crate::settings::BackdropPref>,
     /// This window's Glass: the HWND the engine was given (0: none), the tint it was given, and whether it failed (the window is on Mica).
@@ -187,6 +195,9 @@ pub struct Workspace {
     /// Debounced settings write after a pane resize.
     _width_save: Option<Task<()>>,
     palette: Option<Entity<crate::command_palette::CommandPalette>>,
+    /// The terminal panel under the list, while it is open.
+    terminal: Option<Entity<crate::terminal_panel::TerminalPanel>>,
+    _terminal_sub: Option<Subscription>,
     bulk: Option<Entity<crate::bulk_rename::BulkRename>>,
     /// Last window title / session snapshot we pushed (avoid redundant work every frame).
     last_title: String,
@@ -348,7 +359,7 @@ pub fn any_main_window(cx: &App) -> bool {
 }
 
 /// A second launch's message that asks for a file to be shown selected in its folder
-/// (`Brysk /select,<file>`, like Explorer).
+/// (`Çanta /select,<file>`, like Explorer).
 pub const SELECT_PREFIX: &str = "\u{1}select:";
 
 /// A file to select in the window that just opened its folder ("Show in folder" from another app,
@@ -357,7 +368,7 @@ pub const SELECT_HERE_PREFIX: &str = "\u{1}select-here:";
 
 /// A second launch on a shell folder (a phone, Network…) reaches the running window as this
 /// prefix plus the folder's parsing name (and, in a saved session, a tab and its name).
-pub const SHELL_PREFIX: &str = "Brysk-shell:";
+pub const SHELL_PREFIX: &str = "Chanta-shell:";
 
 /// How a tab is kept in the saved session: a folder's path, a search's folder, the Recycle Bin
 /// and shell folders (a phone…) by name; other places come back as Home ("").
@@ -574,7 +585,7 @@ pub fn route_ipc_shown(msg: String, cx: &mut App) -> bool {
     for (handle, ws) in list.into_iter().rev() {
         let Some(ws) = ws.upgrade() else { continue };
         // an Open/Save picker is another app's dialog: a launch never becomes one of its tabs
-        // (with only a picker open, Brysk started from the Start menu opened in it)
+        // (with only a picker open, Çanta started from the Start menu opened in it)
         if ws.read(cx).picker.is_some() {
             continue;
         }
@@ -824,6 +835,9 @@ impl Workspace {
             search_mode: false,
             frame_dark: None,
             applied_backdrop: None,
+            aero_applied: None,
+            blur_applied: None,
+            sidebar_drawn_for: None,
             backdrop_pref_seen: None,
             glass_hwnd: 0,
             glass_dark: None,
@@ -856,6 +870,8 @@ impl Workspace {
             preview_dock: preview_dock::Dock::new(prefs.preview_height),
             _width_save: None,
             palette: None,
+            terminal: None,
+            _terminal_sub: None,
             bulk: None,
             last_title: String::new(),
             tab_scroll: ScrollHandle::new(),
@@ -1123,9 +1139,19 @@ impl Workspace {
                 }
             }
             FolderEvent::OpenInOtherPane(loc) => {
+                // no second pane yet: open one (dual pane) and show the folder there
+                if this.other_pane(emitter).is_none() {
+                    this.toggle_dual_pane(window, cx);
+                }
                 if let Some(other) = this.other_pane(emitter) {
                     other.update(cx, |v, cx| v.navigate(loc.clone(), cx));
                 }
+            }
+            FolderEvent::ClosePane => {
+                // close the pane the menu was opened in (the one left of a split stays as the window)
+                let right = this.tabs[this.active].right.as_ref().is_some_and(|r| r == emitter);
+                this.set_active_pane(right, cx);
+                this.close_active_pane(window, cx);
             }
             FolderEvent::OpenInNewTab(loc) => {
                 let keep = this.active;
@@ -1256,6 +1282,26 @@ impl Workspace {
         }
         self.session_dirty = true;
         self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    /// Opens or closes the terminal panel under the file list, at the active pane's folder.
+    fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal.is_some() {
+            self.terminal = None;
+            self._terminal_sub = None;
+        } else {
+            let dir = self.active_tab().read(cx).current_dir().unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+            let panel = cx.new(|cx| crate::terminal_panel::TerminalPanel::new(dir, window, cx));
+            self._terminal_sub = Some(cx.subscribe(&panel, |this, _, ev: &crate::terminal_panel::TerminalEvent, cx| {
+                if matches!(ev, crate::terminal_panel::TerminalEvent::Close) {
+                    this.terminal = None;
+                    this._terminal_sub = None;
+                    cx.notify();
+                }
+            }));
+            self.terminal = Some(panel);
+        }
         cx.notify();
     }
 
@@ -1415,6 +1461,19 @@ impl Workspace {
                 }
             }))
             .hint("Ctrl+Shift+K"),
+            Item::action(t!("Bölmeyi aç (aynı klasör)"), MenuIcon::Lucide(L::Columns2), act(|ws, ix, w, cx| {
+                ws.active = ix;
+                if ws.tabs[ix].right.is_none() {
+                    // two panes on the folder of this tab
+                    ws.toggle_dual_pane(w, cx);
+                } else {
+                    // already split: the other pane goes to the same folder
+                    let loc = ws.tabs[ix].left.read(cx).location().clone();
+                    if let Some(right) = ws.tabs[ix].right.clone() {
+                        right.update(cx, |v, cx| v.navigate(loc, cx));
+                    }
+                }
+            })),
             Item::action(t!("Yeni pencereye taşı"), MenuIcon::Lucide(L::AppWindow), act(|ws, ix, w, cx| ws.detach_tab(ix, w, cx))).enabled(n > 1),
             Item::Separator,
             Item::action(t!("Diğer sekmeleri kapat"), MenuIcon::None, act(|ws, ix, w, cx| {
@@ -1718,8 +1777,9 @@ impl Workspace {
     }
 
     /// The corner button's menu, like Files' "Tab actions": new window, compact overlay,
-    /// split / arrange / close panes — plus the sidebar toggle that used to live there.
-    fn tab_actions_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// split / arrange / close panes — plus the sidebar toggle. Opened at `pos` (the button's
+    /// place in the window), from the toolbar.
+    fn tab_actions_menu(&mut self, pos: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         use crate::fluent_menu::{Item, Menu, MenuIcon};
         let me = cx.entity().downgrade();
         let with = |f: fn(&mut Workspace, &mut Window, &mut Context<Workspace>)| {
@@ -1773,7 +1833,6 @@ impl Workspace {
                 items.push(Item::action(label, MenuIcon::Lucide(icon), move |_, cx| preview_dock::set_preview_position(cx, pos)).checked(preview_pos == pos));
             }
         }
-        let pos = point(px(6.), theme::TITLEBAR_H);
         crate::fluent_menu::show(Menu { quick: Vec::new(), items }, pos, window, cx);
     }
 
@@ -2153,12 +2212,82 @@ impl Workspace {
         crate::fluent_menu::is_open(cx) || crate::flyout::is_open(cx) || self.ops.read(cx).open
     }
 
-    fn render_titlebar(&mut self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let popups_open = self.popups_open(cx);
+    /// The macOS traffic lights on the Aero glass header: close, minimise and zoom, as red,
+    /// yellow and green circles at the far left. Only drawn while the Aero look is on (macOS;
+    /// see `Palette::aero7`); their glyphs appear while the pointer is over the group.
+    #[cfg(target_os = "macos")]
+    fn render_aero_captions(&self, _p: &Palette, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let maximized = window.is_maximized();
+        let ink = hsla_deg(0., 0., 0.06, 0.62);
+        let glyph = |el: AnyElement| -> AnyElement {
+            div().flex().items_center().justify_center().invisible().group_hover("aero-caps", |s| s.visible()).child(el).into_any_element()
+        };
+        let min_glyph = glyph(div().w(px(6.)).h(px(1.5)).rounded_full().bg(ink).into_any_element());
+        let max_glyph = glyph(
+            div()
+                .relative()
+                .size(px(7.))
+                .child(div().absolute().top(px(2.75)).left_0().right_0().h(px(1.5)).rounded_full().bg(ink))
+                .child(div().absolute().left(px(2.75)).top_0().bottom_0().w(px(1.5)).rounded_full().bg(ink))
+                .into_any_element(),
+        );
+        let close_glyph = glyph(Icon::new(L::X).size(px(7.)).text_color(ink).into_any_element());
+        h_flex()
+            .id("aero-captions")
+            .absolute()
+            .top(px(AERO_CAPTION_TOP))
+            .left(px(6.))
+            .gap(px(AERO_CAPTION_GAP))
+            .items_center()
+            .group("aero-caps")
+            .child(aero_caption_button(
+                "aero-close",
+                AeroLight::Close,
+                ("Kapat", "Close"),
+                close_glyph,
+                cx,
+                |this, _, window, cx| {
+                    // closing the last window's tab closes the window: the system close button
+                    // would save the session on its way out (see the should-close hook in
+                    // `Workspace::new`), and the custom caption button does the same.
+                    if this.tabs.len() <= 1 && this.picker.is_none() {
+                        let wb = window.window_bounds();
+                        this.save_session(Some(wb), cx);
+                    }
+                    this.close_tab(this.active, window, cx);
+                },
+            ))
+            .child(aero_caption_button(
+                "aero-min",
+                AeroLight::Minimize,
+                ("Simge durumuna küçült", "Minimize"),
+                min_glyph,
+                cx,
+                |_, _, window, _| window.minimize_window(),
+            ))
+            .child(aero_caption_button(
+                "aero-max",
+                AeroLight::Zoom,
+                if maximized { ("Geri yükle", "Restore") } else { ("Ekranı kapla", "Maximize") },
+                max_glyph,
+                cx,
+                |_, _, window, _| window.zoom_window(),
+            ))
+            .into_any_element()
+    }
+
+    fn render_titlebar(&mut self, p: &Palette, _window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let aero = p.aero7;
         #[cfg(target_os = "macos")]
         let update_available = self.picker.is_none() && matches!(crate::installer::state(), crate::installer::State::Available(_));
         #[cfg(target_os = "macos")]
-        let content_width = (self.viewport_w - 80. - if update_available { 166. } else { 8. }).max(0.);
+        let content_width = if aero {
+            // Windows 7 Aero: the traffic lights are hidden and our own caption buttons sit at
+            // the far left (see `render_aero_captions`), so the strip starts after them.
+            (self.viewport_w - AERO_TAB_LEAD - if update_available { 158. } else { 8. }).max(0.)
+        } else {
+            (self.viewport_w - 80. - if update_available { 166. } else { 8. }).max(0.)
+        };
         #[cfg(not(target_os = "macos"))]
         let content_width = (self.viewport_w - 150.).max(200.);
         let mut tabs = h_flex()
@@ -2172,6 +2301,7 @@ impl Workspace {
             .gap_1()
             .pl_1()
             .overflow_x_scroll()
+            .when(aero, |d| d.mb(px(-3.)))
             .track_scroll(&self.tab_scroll);
         if self.tab_scrolled_to != Some(self.active) {
             // only when the active tab changes, so manual scrolling is not fought every frame
@@ -2180,10 +2310,12 @@ impl Workspace {
         }
         // Equal-width tabs that share the strip (like Files / WinUI TabView "Equal"): wide
         // while there are few, shrinking as more open, scrolling only below the minimum.
-        let strip = (content_width - TITLEBAR_LEAD - 40.).max(120.);
+        let strip = (content_width - 40.).max(120.);
         let n = self.tabs.len().max(1) as f32;
         let tab_w = ((strip - 4.) / n - 4.).clamp(TAB_MIN_W, TAB_MAX_W);
         let roomy = tab_w >= 110.;
+        // Windows 7 Aero: a taller tab so the glass header has more height behind the tabs
+        let tab_h = if aero { 36. } else { 32. };
         let mut tab_claimed = false;
         for (i, tab) in self.tabs.iter().enumerate() {
             let v = tab.view().read(cx);
@@ -2204,7 +2336,7 @@ impl Workspace {
                     .id(("tab", i))
                     .group("tab")
                     .flex_shrink_0()
-                    .h(px(32.))
+                    .h(px(tab_h))
                     .w(px(tab_w))
                     .pl_3()
                     .pr_1()
@@ -2283,7 +2415,7 @@ impl Workspace {
                 Some(serial) => tabs.child(el.overflow_hidden().with_animation(
                     ("tab-open", serial),
                     Animation::new(std::time::Duration::from_millis(TAB_ANIM_MS)).with_easing(ease_out_quint()),
-                    move |el, d| el.w(px(28. + (tab_w - 28.) * d)).h(px(28. + 4. * d)).opacity(0.25 + 0.75 * d),
+                    move |el, d| el.w(px(28. + (tab_w - 28.) * d)).h(px(28. + (tab_h - 28.) * d)).opacity(0.25 + 0.75 * d),
                 )),
                 None => tabs.child(el),
             };
@@ -2299,7 +2431,7 @@ impl Workspace {
                 .ml_1()
                 .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(crate::shortcuts::hint(t!("Yeni sekme  (Ctrl+T)"))).build(w, cx))
                 .size(px(28.))
-                .mb(px(2.))
+                .mb(if aero { px(3.) } else { px(2.) })
                 .flex()
                 .items_center()
                 .justify_center()
@@ -2331,9 +2463,11 @@ impl Workspace {
         };
 
         TitleBar::new()
-            .h(theme::TITLEBAR_H)
+            .h(p.titlebar_h())
             .bg(p.titlebar_bg)
             .border_color(gpui_kit::transparent_black())
+            // Windows 7 Aero: room for the caption buttons at the left
+            .when(aero, |bar| bar.pl(px(AERO_TAB_LEAD)))
             .child(
                 h_flex()
                     .h_full()
@@ -2343,30 +2477,6 @@ impl Workspace {
                     .min_w_0()
                     .overflow_hidden()
                     .items_end()
-                    .child(
-                        // sidebar toggle in the corner (Files has the pane button here, no app name)
-                        // same size and baseline as the "+" button; centered over the Back
-                        // button below (title bar pads 12 px, the nav row 8 px)
-                        h_flex().flex_shrink_0().w(px(TITLEBAR_LEAD)).h_full().items_end().child(
-                            div()
-                                .id("tab-actions")
-                                // a little right of the old flush-left position, without
-                                // crowding the first tab
-                                .ml(px(2.))
-                                .mb(px(2.))
-                                .size(px(28.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(theme::RADIUS_SM)
-                                .text_color(p.text_secondary)
-                                .hover(|s| s.bg(p.hover))
-                                .when(!popups_open, |d| d.tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Sekme eylemleri")).build(w, cx)))
-                                .child(Icon::new(if self.compact.is_some() { L::PictureInPicture2 } else { L::PanelLeft }).size(px(16.)))
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(|this, _, window, cx| this.tab_actions_menu(window, cx))),
-                        ),
-                    )
                     .child(tabs)
                     .child(new_tab),
             )
@@ -2465,6 +2575,69 @@ impl Workspace {
         self.sidebar_menu_at(path, shift, window.mouse_position(), window, cx);
     }
 
+    /// Right-click menu of a tag row, or of the "Tags" header when `id` is None: rename, recolor
+    /// and delete a tag, or create one, without going through Settings.
+    fn tag_menu(&mut self, id: Option<u32>, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let open = id.map(|id| {
+            let me = cx.entity().downgrade();
+            std::rc::Rc::new(move |w: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |ws, cx| ws.navigate(Location::Tag(id), w, cx));
+            }) as crate::fluent_menu::Run
+        });
+        crate::tags::menu(id, at, window, cx, open);
+    }
+
+    /// Right-click menu of the sidebar's Trash row: open it, or empty it.
+    fn trash_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::fluent_menu::{Item, Menu, MenuIcon};
+        let me = cx.entity().downgrade();
+        let open = {
+            let me = me.clone();
+            move |w: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |ws, cx| ws.navigate(Location::RecycleBin, w, cx));
+            }
+        };
+        let empty = move |w: &mut Window, cx: &mut App| {
+            let _ = me.update(cx, |ws, cx| ws.empty_trash(w, cx));
+        };
+        let items = vec![
+            Item::action(t!("Aç"), MenuIcon::Lucide(L::SquareArrowOutUpRight), open),
+            Item::Separator,
+            Item::action(
+                if cfg!(target_os = "macos") { t!("Çöp Sepetini boşalt") } else { t!("Geri Dönüşüm Kutusu'nu boşalt") },
+                MenuIcon::Lucide(L::Trash),
+                empty,
+            ),
+        ];
+        crate::fluent_menu::show(Menu { quick: Vec::new(), items }, at, window, cx);
+    }
+
+    /// Empties the Trash: an open Trash page asks with its item count and reloads itself; with
+    /// none open a short prompt confirms and the shell does the work off the UI thread.
+    fn empty_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let page = self.tabs.iter().find_map(|t| t.view().read(cx).recycle.clone());
+        if let Some(page) = page {
+            page.update(cx, |v, cx| v.empty_bin(window, cx));
+            return;
+        }
+        crate::prompt::show(
+            if cfg!(target_os = "macos") { t!("Çöp Sepetini boşalt") } else { t!("Geri Dönüşüm Kutusu'nu boşalt") },
+            Some(t!("Bu işlem geri alınamaz.").to_string()),
+            None,
+            vec![
+                crate::prompt::Button::new(t!("Kutuyu boşalt"), crate::prompt::Kind::Danger, |_, _, _| {
+                    std::thread::spawn(|| {
+                        let _ = rf_win::recycle::empty(true);
+                    });
+                    Ok(())
+                }),
+                crate::prompt::Button::cancel(),
+            ],
+            window,
+            cx,
+        );
+    }
+
     /// The sidebar's folder menu at `at`; `classic`: Windows' own menu (extended verbs) instead of ours.
     fn sidebar_menu_at(&mut self, path: PathBuf, classic: bool, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         use crate::fluent_menu::{Item, Menu, MenuIcon};
@@ -2533,6 +2706,15 @@ impl Workspace {
             let mut items = items;
             if self.places.read(cx).drives.iter().any(|d| d.root == path && d.root.parent() == Some(Path::new("/Volumes"))) {
                 items.push(Item::action(t!("Diski çıkar"), MenuIcon::Lucide(L::LogOut), with(|_, p, _, cx| Self::eject_volume(p, cx))).hint("Cmd+E"));
+            }
+            // an NTFS volume macOS mounted read-only: mounted read/write through ntfsmac instead
+            // (while a mount runs the row says so and the item waits)
+            if self.places.read(cx).drives.iter().any(|d| d.root == path && d.fs.eq_ignore_ascii_case("ntfs") && rf_win::drives::mounted_read_only(&path)) {
+                let mounting = self.places.read(cx).mounting_at(&path);
+                let item = Item::action(t!("NTFS: yazma için bağla"), MenuIcon::Lucide(L::HardDrive), with(|ws, p, _, cx| {
+                    ws.places.update(cx, |places, cx| places.remount_ntfs(p, cx));
+                }));
+                items.push(if mounting { item.hint(t!("NTFS bağlanıyor…")) } else { item });
             }
             items
         };
@@ -2750,11 +2932,41 @@ impl Workspace {
         cx: &mut Context<Self>,
         f: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> AnyElement {
-        div()
+        let base = div()
             .id(id)
             .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(crate::shortcuts::hint(tooltip_text(id))).build(w, cx))
-            .size(px(32.))
-            .flex_shrink_0()
+            .flex_shrink_0();
+        if p.aero7 {
+            // Windows 7 Aero: the Explorer orbs, from the user's own artwork: the glossy blue
+            // button, and the arrow mark on it (one direction drawn, turned for each button).
+            let (orb, left, right, up) = aero_nav_art();
+            let arrow = match id {
+                "back" => left,
+                "fwd" => right,
+                "up" => up,
+                _ => None,
+            };
+            return base
+                .relative()
+                .size(px(38.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .opacity(if enabled { 1. } else { 0.42 })
+                .children(orb.map(|o| gpui_kit::img(o).absolute().inset_0().size_full()))
+                .map(|d| match arrow {
+                    Some(a) => d.child(gpui_kit::img(a).size(px(19.))),
+                    None => d.child(Icon::new(icon).size(px(18.)).text_color(hsla_deg(0., 0., 1., 0.95))),
+                })
+                .when(enabled, |d| {
+                    d.cursor_pointer()
+                        .hover(|s| s.opacity(0.92))
+                        .active(|s| s.opacity(0.78))
+                        .on_click(cx.listener(move |this, _, window, cx| f(this, window, cx)))
+                })
+                .into_any_element();
+        }
+        base.size(px(32.))
             .flex()
             .items_center()
             .justify_center()
@@ -2910,9 +3122,10 @@ impl Workspace {
             }));
 
         h_flex()
-            .h(px(48.))
-            .px_2()
-            .gap_1()
+            // Aero: a little air above and below the round buttons (38 px) on every side
+            .h(px(if p.aero7 { 52. } else { 48. }))
+            .px(if p.aero7 { px(12.) } else { px(8.) })
+            .gap(if p.aero7 { px(6.) } else { px(4.) })
             .items_center()
             .child(
                 div()
@@ -2959,8 +3172,32 @@ impl Workspace {
     /// Command bar above the file list (Files' toolbar): create, clipboard and item commands on
     /// the left; sort, view and the preview pane on the right.
     fn render_commandbar(&mut self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        // Windows 7 Aero: the command bar is the one always-blue strip, with light text and
+        // icons over its gradient (see the background below); all other windows keep the theme's
+        // own palette.
+        let aero_pal;
+        let p = if p.aero7 {
+            let white = |a: f32| hsla_deg(0., 0., 1., a);
+            aero_pal = Palette {
+                text: white(0.97),
+                text_secondary: white(0.84),
+                text_tertiary: white(0.48),
+                hover: white(0.15),
+                pressed: white(0.26),
+                selection: white(0.22),
+                accent: white(0.98),
+                divider: white(0.24),
+                border: white(0.26),
+                ..*p
+            };
+            &aero_pal
+        } else {
+            p
+        };
         let tab = self.active_tab().read(cx);
         let in_folder = tab.location().path().is_some();
+        // a read-only volume (macOS's NTFS mount) takes no new item
+        let writable_here = tab.location().path().is_some_and(crate::folder_view::writable_dir);
         let (sel, _, _) = tab.selection_summary();
         let has_sel = sel > 0;
         // a phone's folder is read-only here: changing commands are greyed out, not refused later
@@ -2989,6 +3226,8 @@ impl Workspace {
                 .child(Icon::new(icon).size(px(16.)))
         };
         let popups_open = self.popups_open(cx);
+        // under the command bar: the taller Aero header shifts it down
+        let bar_menu_y = p.titlebar_h() + px(48. + 46.);
         let drop = |id: &'static str, icon: L, label: Option<&'static str>, tip: &'static str, enabled: bool, cx: &mut Context<Self>, which: fn(&Self, &App) -> crate::ctx_menu::BarMenu| {
             h_flex()
                 .id(id)
@@ -3008,7 +3247,7 @@ impl Workspace {
                     d.hover(|s| s.bg(p.hover)).active(|s| s.bg(p.pressed)).on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                         let menu = which(this, cx);
                         // drop down from under the button (the bar's bottom edge)
-                        let pos = point(ev.position().x - px(14.), theme::TITLEBAR_H + px(48. + 46.));
+                        let pos = point(ev.position().x - px(14.), bar_menu_y);
                         this.active_tab().clone().update(cx, |v, cx| v.show_bar_menu(menu, pos, window, cx));
                     }))
                 })
@@ -3022,16 +3261,42 @@ impl Workspace {
         let on = |k: &str| !hidden.iter().any(|h| h == k);
         let extra = |k: &str| extras.iter().any(|h| h == k);
 
+        // the Aero strip: the edge color at the top and the bottom, the middle color between
+        let (edge, middle) = (crate::settings::aero_bar_top(), crate::settings::aero_bar_bottom());
         h_flex()
+            .id("commandbar")
+            .relative()
             .h(px(44.))
             .px_2()
             .gap_0p5()
             .items_center()
-            .border_b_1()
-            .border_color(p.divider)
-            .children(on("new").then(|| drop("cb-new", L::CirclePlus, Some("Yeni"), "Yeni öğe", in_folder, cx, |_, _| crate::ctx_menu::BarMenu::New)))
+            .when(p.aero7, |d| d.child(crate::theme::aero_bar_gradient(edge, middle).absolute().inset_0()))
+            .when(!p.aero7, |d| d.border_b_1().border_color(p.divider))
+            .children(on("new").then(|| drop("cb-new", L::CirclePlus, Some("Yeni"), "Yeni öğe", writable_here, cx, |_, _| crate::ctx_menu::BarMenu::New)))
+            // tab actions (the menu that used to sit in the title bar corner): in the toolbar, before Terminal
+            .child(
+                div()
+                    .id("tab-actions")
+                    .h(px(32.))
+                    .w(px(36.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(theme::RADIUS_SM)
+                    .text_color(p.text)
+                    .when(!popups_open, |d| d.tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Sekme eylemleri")).build(w, cx)))
+                    .hover(|s| s.bg(p.hover))
+                    .active(|s| s.bg(p.pressed))
+                    .child(Icon::new(if self.compact.is_some() { L::PictureInPicture2 } else { L::PanelLeft }).size(px(16.)))
+                    .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+                        let pos = point(ev.position().x - px(18.), ev.position().y + px(24.));
+                        this.tab_actions_menu(pos, window, cx);
+                    })),
+            )
+            .child(cmd("cb-terminal", L::Terminal, "Terminal  (Ctrl+`)", true, cx, |_, w, cx| w.dispatch_action(Box::new(ToggleTerminal), cx)))
             .children(extra("newfolder").then(|| {
-                cmd("cb-newfolder", L::FolderPlus, "Yeni klasör  (Ctrl+Shift+N)", in_folder, cx, |_, w, cx| w.dispatch_action(Box::new(NewFolder), cx))
+                cmd("cb-newfolder", L::FolderPlus, "Yeni klasör  (Ctrl+Shift+N)", writable_here, cx, |_, w, cx| w.dispatch_action(Box::new(NewFolder), cx))
             }))
             .children(on("new").then(sep))
             .children(on("cut").then(|| {
@@ -3230,6 +3495,68 @@ impl Workspace {
         row
     }
 
+    /// A sidebar row that runs something instead of navigating (a network server, "connect to
+    /// server"): the same look as [`Self::sidebar_item`], without its drop and lens machinery.
+    fn sidebar_action(
+        &self,
+        id: ElementId,
+        icon: L,
+        icon_color: Hsla,
+        label: SharedString,
+        p: &Palette,
+        run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let rail = self.sidebar_rail;
+        let tip = label.clone();
+        h_flex()
+            .id(id)
+            .min_h(px(if rail { 36. } else { 32. }))
+            .px_2()
+            .py_1()
+            .gap_2()
+            .items_center()
+            .when(rail, |d| {
+                d.justify_center().tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+            })
+            .rounded(theme::RADIUS_SM)
+            .text_sm()
+            .text_color(p.text)
+            .cursor_pointer()
+            .hover(|s| s.bg(p.hover))
+            .active(|s| s.bg(p.pressed))
+            .child(Icon::new(icon).size(px(16.)).text_color(icon_color))
+            .when(!rail, |d| d.child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(label)))
+            .on_click(cx.listener(move |this, _, window, cx| run(this, window, cx)))
+            .into_any_element()
+    }
+
+    /// "Connect to server" (the Network section's own row): an address is asked for and handed to
+    /// the system's connect dialog.
+    #[cfg(target_os = "macos")]
+    fn connect_to_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::prompt::{Button, Kind};
+        crate::prompt::show(
+            t!("Ağa bağlan"),
+            Some(t!("Sunucu adresini yazın (smb:// veya afp://), örneğin smb://sunucu.").to_string()),
+            Some(("smb://".to_string(), "smb://sunucu".to_string())),
+            vec![
+                Button::new(t!("Bağlan"), Kind::Primary, |text, _, _| {
+                    let address = text.unwrap_or_default();
+                    let address = address.trim();
+                    if address.ends_with("//") || !(address.starts_with("smb://") || address.starts_with("afp://") || address.starts_with("nfs://")) {
+                        return Err(t!("Adresi smb:// veya afp:// ile yazın.").to_string());
+                    }
+                    rf_win::network::connect(address);
+                    Ok(())
+                }),
+                Button::cancel(),
+            ],
+            window,
+            cx,
+        );
+    }
+
     fn sidebar_item(
         &self,
         id: ElementId,
@@ -3244,6 +3571,8 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let target2 = target.clone();
         let target3 = target.clone();
+        let target4 = target.clone();
+        let target5 = target.clone();
         let drop_dir = target.path().map(Path::to_path_buf);
         let drop_bg = p.selection;
         let drop_border = p.accent;
@@ -3296,7 +3625,9 @@ impl Workspace {
                                 .items_center()
                                 .justify_center()
                                 .rounded(px(4.))
-                                .bg(p.sidebar_bg)
+                                // over the Aero sidebar glass the badge stays opaque, so the
+                                // letter reads clearly
+                                .bg(if p.aero7 { p.card_bg } else { theme::side_card_bg(p) })
                                 .border_1()
                                 .border_color(p.border)
                                 .text_size(px(11.))
@@ -3327,6 +3658,28 @@ impl Workspace {
                     }),
                 )
             })
+            // a tag row has no path to open a folder menu on: its own menu edits and creates tags
+            .when(matches!(&target4, Location::Tag(_)), |d| {
+                d.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        if let Location::Tag(id) = &target4 {
+                            this.tag_menu(Some(*id), window.mouse_position(), window, cx);
+                        }
+                    }),
+                )
+            })
+            // the Trash row: its menu can empty the bin from the sidebar
+            .when(matches!(&target5, Location::RecycleBin), |d| {
+                d.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.trash_menu(window.mouse_position(), window, cx);
+                    }),
+                )
+            })
             .on_mouse_down(
                 MouseButton::Middle,
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
@@ -3343,10 +3696,21 @@ impl Workspace {
     }
 
     fn render_sidebar(&mut self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let cur = self.active_tab().read(cx).location().clone();
+        // the second sidebar of a split shows its own pane's place (the first, the active one's)
+        let cur = match self.sidebar_drawn_for {
+            Some(right) => {
+                let t = &self.tabs[self.active];
+                match (right, &t.right) {
+                    (true, Some(r)) => r.read(cx).location().clone(),
+                    _ => t.left.read(cx).location().clone(),
+                }
+            }
+            None => self.active_tab().read(cx).location().clone(),
+        };
         let places = self.places.read(cx);
         let pinned = places.pinned.clone();
         let drives = places.drives.clone();
+        let mounting = places.mounting.clone();
         // (the pins and drives are read off the UI thread and are there a moment after the window: see the tags below)
         let places_loaded = places.loaded;
         let rail = self.sidebar_rail;
@@ -3458,31 +3822,66 @@ impl Workspace {
         if !drives.is_empty() {
             col = col.child(header(if cfg!(target_os = "macos") { t!("Birimler") } else { t!("Sürücüler") }));
         }
+        let drive_roots: Vec<std::path::PathBuf> = drives.iter().map(|d| d.root.clone()).collect();
         for (i, d) in drives.into_iter().enumerate() {
             let loc = Location::Path(d.root.clone());
             let active = cur == loc;
             let frac = d.used_fraction();
-            let bar = (d.total > 0).then(|| {
-                div()
-                    .mt(px(5.))
-                    .h(px(2.))
-                    .w_full()
-                    .rounded_full()
-                    .bg(p.pressed)
-                    .child(div().h_full().rounded_full().bg(if frac > 0.9 { p.danger } else { p.accent }).w(relative(frac)))
-                    .into_any_element()
-            });
-            col = col.child(self.sidebar_item(
+            // a volume being mounted read/write says so on its own row, with a pulse while it takes;
+            // the bar comes back once it is mounted
+            let mounting_here = places::mounting_at(&mounting, &d.root);
+            let extra = if mounting_here {
+                Some(
+                    h_flex()
+                        .mt(px(5.))
+                        .mb(px(2.))
+                        .gap_1()
+                        .items_center()
+                        .text_xs()
+                        .text_color(p.text_secondary)
+                        .child(Icon::new(L::LoaderCircle).size(px(12.)))
+                        .with_animation(("sb-drive-mount", i), Animation::new(std::time::Duration::from_millis(1200)).repeat(), |el, t| {
+                            let t = (t * 3.).fract();
+                            el.opacity(0.35 + 0.65 * (1. - (2. * t - 1.).abs()))
+                        })
+                        .when(!rail, |d| d.child(t!("NTFS bağlanıyor…")))
+                        .into_any_element(),
+                )
+            } else {
+                (d.total > 0).then(|| crate::theme::volume_bar(p, frac).mt(px(5.)).mb(px(2.)).into_any_element())
+            };
+            // a little air under each volume row: its bar made the rows look glued together
+            col = col.child(div().mb(px(4.)).child(self.sidebar_item(
                 ("sb-drive", i).into(),
-                places::drive_icon(&d),
+                if mounting_here { L::LoaderCircle } else { places::drive_icon(&d) },
                 p.text_secondary,
                 crate::places::drive_name(&d),
                 loc,
                 active,
-                bar,
+                extra,
                 p,
                 cx,
-            ));
+            )));
+        }
+        // volumes being mounted that have no row of their own yet (nothing is mounted there): said while it takes
+        for (i, m) in mounting.iter().enumerate() {
+            if drive_roots.iter().any(|r| places::mounting_at(std::slice::from_ref(m), r)) {
+                continue;
+            }
+            col = col.child(
+                h_flex()
+                    .id(("sb-mounting", i))
+                    .min_h(px(32.))
+                    .px_2()
+                    .py_1()
+                    .gap_2()
+                    .items_center()
+                    .rounded(theme::RADIUS_SM)
+                    .text_sm()
+                    .text_color(p.text_secondary)
+                    .child(Icon::new(L::LoaderCircle).size(px(16.)))
+                    .when(!rail, |d| d.child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(format!("{} · {}", m.name, t!("NTFS bağlanıyor…"))))),
+            );
         }
         // phones and cameras under This PC (issue 49: "The phone also doesn't show up as a location in sidebar"); they are no roots of
         // the folder tree, so they are listed with the tree on too
@@ -3515,8 +3914,27 @@ impl Workspace {
             }
         }
         let network = self.places.read(cx).network.clone();
-        if !network.is_empty() && shown("network") {
+        let servers = self.places.read(cx).network_servers.clone();
+        // macOS keeps the section even with no server found: it is where "Connect to server" lives, like the Finder's Network.
+        // Elsewhere it appears with the network shortcuts.
+        if (!network.is_empty() || !servers.is_empty() || cfg!(target_os = "macos")) && shown("network") {
             col = col.child(header(t!("Ağ")));
+            // first the way out (an address of your own), then what was found on the network, like Explorer's Network
+            #[cfg(target_os = "macos")]
+            {
+                col = col.child(self.sidebar_action(
+                    "sb-net-connect".into(),
+                    L::Plus,
+                    p.text_secondary,
+                    t!("Ağa bağlan…").into(),
+                    p,
+                    |this, window, cx| this.connect_to_server(window, cx),
+                    cx,
+                ));
+            }
+            for (i, (name, url)) in servers.into_iter().enumerate() {
+                col = col.child(self.sidebar_action(("sb-srv", i).into(), L::Network, p.text_secondary, name.into(), p, move |_, _, _| rf_win::network::connect(&url), cx));
+            }
             for (i, (name, target)) in network.into_iter().enumerate() {
                 let loc = Location::Path(target);
                 let active = cur == loc;
@@ -3528,7 +3946,13 @@ impl Workspace {
         // a red and blue flash when a folder is opened with the app closed). They wait for the places.
         let tag_defs = if shown("tags") && places_loaded { cx.global::<crate::tags::Tags>().0.defs.clone() } else { Vec::new() };
         if !tag_defs.is_empty() {
-            col = col.child(header(t!("Etiketler")));
+            col = col.child(header(t!("Etiketler")).on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.tag_menu(None, window.mouse_position(), window, cx);
+                }),
+            ));
         }
         for d in tag_defs {
             let loc = Location::Tag(d.id);
@@ -3568,13 +3992,39 @@ impl Workspace {
             p,
             cx,
         );
-        // Files: Settings stays at the bottom of the sidebar, under a divider
+        // Files: Settings stays at the bottom of the sidebar, under a divider. The second pane's
+        // sidebar gets "close split" there instead: Settings would open in that pane, which says
+        // nothing, and closing the split is what one wants from it.
+        let bottom: AnyElement = if self.sidebar_drawn_for == Some(true) {
+            let rail = self.sidebar_rail;
+            h_flex()
+                .id("sb-close-split")
+                .min_h(px(if rail { 36. } else { 32. }))
+                .px_2()
+                .py_1()
+                .gap_2()
+                .items_center()
+                .when(rail, |d| d.justify_center())
+                .rounded(theme::RADIUS_SM)
+                .text_sm()
+                .cursor_pointer()
+                .hover(|s| s.bg(p.hover))
+                .child(Icon::new(L::X).size(px(16.)).text_color(p.text_secondary))
+                .when(!rail, |d| d.child(t!("Bölmeyi kapat")))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.set_active_pane(true, cx);
+                    this.close_active_pane(window, cx);
+                }))
+                .into_any_element()
+        } else {
+            settings.into_any_element()
+        };
         v_flex()
             .w(px(if self.sidebar_rail { RAIL_W } else { self.sidebar_w }))
             .h_full()
             .child(col)
             .child(div().mx_2().h(px(1.)).bg(p.divider))
-            .child(div().px_2().py_1().child(settings))
+            .child(div().px_2().py_1().child(bottom))
     }
 
     fn render_statusbar(&mut self, p: &Palette, strip_bar_w: Option<f32>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -3627,22 +4077,38 @@ impl Workspace {
                 };
                 left = left.child(div().text_color(p.text).child(s));
             }
+            // the clicked item by name: one selection shows which file or folder it is
+            if sel == 1
+                && let Some(path) = tab.selection_paths().first()
+            {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+                left = left.child(
+                    div()
+                        .id("status-selected-name")
+                        .min_w_0()
+                        .flex_shrink(1.)
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_color(p.text)
+                        .tooltip({
+                            let name = name.clone();
+                            move |w, cx| gpui_kit::component::tooltip::Tooltip::new(name.clone()).build(w, cx)
+                        })
+                        .child(name),
+                );
+            }
             if loading {
                 left = left.child(t!("Yükleniyor…"));
                 busy = true;
             }
-            // Finder's status bar ends with the room left on the volume.
+            // Finder's status bar ends with the room left on the volume, read now: the drive list is a snapshot,
+            // so a delete or a copy would keep the start-up value until the app restarted.
             #[cfg(target_os = "macos")]
             if let Some(dir) = tab.location().path()
-                && let Some(d) = self
-                    .places
-                    .read(cx)
-                    .drives
-                    .iter()
-                    .filter(|d| dir.starts_with(&d.root))
-                    .max_by_key(|d| d.root.components().count())
+                && let Some(free) = free_space_now(dir, count)
             {
-                left = left.child(format!("{}: {}", t!("Boş alan"), format::size(d.free)));
+                left = left.child(format!("{}: {}", t!("Boş alan"), format::size(free)));
             }
             // values being read for a sort or grouping by a property column
             if let Some(s) = tab.prop_status() {
@@ -3753,14 +4219,167 @@ impl Workspace {
     }
 }
 
-/// Title bar: width of the leading corner button, tab width range.
-const TITLEBAR_LEAD: f32 = 32.;
-/// New tab: the "+" box grows to a tab, then the next "+" slides out from behind it.
+/// macOS traffic-light caption buttons drawn on the Aero glass header (macOS): three coloured
+/// circles at the top-left, like the system's own; the native traffic lights are hidden while
+/// the Aero look is on (see `settings::aero7_active`).
+#[cfg(target_os = "macos")]
+const AERO_CAPTION_W: f32 = 20.;
+#[cfg(target_os = "macos")]
+const AERO_CAPTION_H: f32 = 20.;
+/// The coloured circle inside its hit box: macOS' own traffic lights are 12 pt across.
+#[cfg(target_os = "macos")]
+const AERO_CAPTION_D: f32 = 12.;
+#[cfg(target_os = "macos")]
+const AERO_CAPTION_GAP: f32 = 0.;
+/// Distance from the top of the header: the traffic lights sit in its upper band, above the
+/// tabs (which are at the bottom), not in the middle of the taller Aero header.
+#[cfg(target_os = "macos")]
+const AERO_CAPTION_TOP: f32 = 6.;
+/// The tab strip's left inset under the Aero look: the caption buttons sit in the band above the
+/// tabs, so the first tab can start near the window's edge.
+const AERO_TAB_LEAD: f32 = 10.;
+
+/// Which macOS traffic light a caption button is.
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy)]
+enum AeroLight {
+    Close,
+    Minimize,
+    Zoom,
+}
+
+/// One macOS traffic light: a small coloured circle (red close, yellow minimise, green zoom) in
+/// a transparent hit box, with a soft vertical gradient, a thin rim and a glyph that shows while
+/// the pointer is over the group (`aero-caps`, see `render_aero_captions`).
+#[cfg(target_os = "macos")]
+fn aero_caption_button(
+    id: &'static str,
+    light: AeroLight,
+    tip: (&'static str, &'static str),
+    glyph: AnyElement,
+    cx: &mut Context<Workspace>,
+    f: impl Fn(&mut Workspace, &ClickEvent, &mut Window, &mut Context<Workspace>) + 'static,
+) -> AnyElement {
+    let (top, bottom, hover_top, hover_bottom, active_top, active_bottom, rim) = match light {
+        AeroLight::Close => (
+            hsla_deg(3., 1.0, 0.70, 1.0),
+            hsla_deg(357., 0.84, 0.50, 1.0),
+            hsla_deg(3., 1.0, 0.76, 1.0),
+            hsla_deg(357., 0.88, 0.56, 1.0),
+            hsla_deg(357., 0.80, 0.42, 1.0),
+            hsla_deg(357., 0.82, 0.36, 1.0),
+            hsla_deg(0., 0.58, 0.38, 0.60),
+        ),
+        AeroLight::Minimize => (
+            hsla_deg(48., 1.0, 0.68, 1.0),
+            hsla_deg(42., 1.0, 0.51, 1.0),
+            hsla_deg(48., 1.0, 0.75, 1.0),
+            hsla_deg(42., 1.0, 0.58, 1.0),
+            hsla_deg(43., 0.92, 0.45, 1.0),
+            hsla_deg(40., 0.94, 0.39, 1.0),
+            hsla_deg(38., 0.80, 0.34, 0.60),
+        ),
+        AeroLight::Zoom => (
+            hsla_deg(126., 0.80, 0.60, 1.0),
+            hsla_deg(129., 0.72, 0.43, 1.0),
+            hsla_deg(126., 0.84, 0.68, 1.0),
+            hsla_deg(129., 0.76, 0.50, 1.0),
+            hsla_deg(130., 0.68, 0.38, 1.0),
+            hsla_deg(132., 0.70, 0.32, 1.0),
+            hsla_deg(132., 0.60, 0.24, 0.60),
+        ),
+    };
+    let grad = |t: Hsla, b: Hsla| linear_gradient(180., linear_color_stop(t, 0.0), linear_color_stop(b, 1.0));
+    div()
+        .id(id)
+        .w(px(AERO_CAPTION_W))
+        .h(px(AERO_CAPTION_H))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(crate::i18n::tx(tip.0, tip.1)).build(w, cx))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(f))
+        .child(
+            div()
+                .id((id, 0usize))
+                .size(px(AERO_CAPTION_D))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .border_1()
+                .border_color(rim)
+                .bg(grad(top, bottom))
+                .hover(|s| s.bg(grad(hover_top, hover_bottom)))
+                .active(|s| s.bg(grad(active_top, active_bottom)))
+                .child(glyph),
+        )
+        .into_any_element()
+}
+
+/// The Aero navigation orbs' artwork: the glossy button and the arrow in each direction,
+/// decoded once from the PNGs in the crate's assets.
+fn aero_nav_art() -> (
+    Option<std::sync::Arc<RenderImage>>,
+    Option<std::sync::Arc<RenderImage>>,
+    Option<std::sync::Arc<RenderImage>>,
+    Option<std::sync::Arc<RenderImage>>,
+) {
+    type Art = (
+        Option<std::sync::Arc<RenderImage>>,
+        Option<std::sync::Arc<RenderImage>>,
+        Option<std::sync::Arc<RenderImage>>,
+        Option<std::sync::Arc<RenderImage>>,
+    );
+    fn decode(bytes: &'static [u8]) -> Option<std::sync::Arc<RenderImage>> {
+        let mut img = image::load_from_memory(bytes).ok()?.into_rgba8();
+        // RenderImage takes BGRA (the PNG decodes to RGBA)
+        for px in img.chunks_exact_mut(4) {
+            px.swap(0, 2);
+        }
+        Some(std::sync::Arc::new(RenderImage::new(vec![image::Frame::new(img)])))
+    }
+    static ART: std::sync::OnceLock<Art> = std::sync::OnceLock::new();
+    ART.get_or_init(|| {
+        (
+            decode(include_bytes!("../assets/aero/orb.png")),
+            decode(include_bytes!("../assets/aero/arrow-left.png")),
+            decode(include_bytes!("../assets/aero/arrow-right.png")),
+            decode(include_bytes!("../assets/aero/arrow-up.png")),
+        )
+    })
+    .clone()
+}
+
+/// The room left on `dir`'s volume, read from the system now; cached per (folder, item count) so a redraw
+/// does not ask the disk again, while a delete or a copy (the count changes) shows the new value at once.
+#[cfg(target_os = "macos")]
+fn free_space_now(dir: &Path, generation: usize) -> Option<u64> {
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<(PathBuf, usize, u64)>> = const { std::cell::RefCell::new(None) };
+    }
+    LAST.with(|c| {
+        let mut c = c.borrow_mut();
+        if let Some((p, g, v)) = c.as_ref()
+            && p == dir
+            && *g == generation
+        {
+            return Some(*v);
+        }
+        let v = rf_win::drives::free_space_of(dir)?;
+        *c = Some((dir.to_path_buf(), generation, v));
+        Some(v)
+    })
+}
+
+/// Title bar: tab width range.
+const TAB_MIN_W: f32 = 72.;
 const TAB_ANIM_MS: u64 = 200;
 const PLUS_ANIM_MS: u64 = 160;
 /// Dragged files held over a tab this long open it (Explorer uses about the same).
 const DRAG_HOVER_MS: u64 = 500;
-const TAB_MIN_W: f32 = 72.;
 const TAB_MAX_W: f32 = 220.;
 const SIDEBAR_MIN: f32 = 160.;
 /// The icons-only sidebar, and the width below which a drag collapses to it.
@@ -3780,6 +4399,11 @@ const RAIL_SNAP: f32 = 120.;
 const SIDEBAR_MAX: f32 = 420.;
 const PREVIEW_MIN: f32 = 220.;
 const PREVIEW_MAX: f32 = 720.;
+
+/// Outer air around the workspace's rounded card row (sidebar / file list / preview) and the
+/// gap between the cards. The radius lives in `theme::CARD_RADIUS`.
+const CARD_MARGIN: f32 = 8.;
+const CARD_GAP: f32 = 10.;
 
 /// Drag payloads for the pane edges.
 #[derive(Clone)]
@@ -4216,24 +4840,53 @@ impl Render for Workspace {
         // black must not let anything through)
         let black = crate::settings::theme_override() == crate::settings::ThemePref::Black;
         let backdrop = if self.picker.is_some() || black { BackdropPref::Solid } else { backdrop };
-        if self.applied_backdrop != Some(backdrop) {
+        let aero = cfg!(target_os = "macos") && crate::settings::aero7_active() && self.picker.is_none() && !black;
+        if self.applied_backdrop != Some(backdrop) || self.aero_applied != Some(aero) {
             let was_glass = self.applied_backdrop == Some(BackdropPref::Glass);
             self.applied_backdrop = Some(backdrop);
+            self.aero_applied = Some(aero);
             if was_glass {
                 self.stop_glass(window);
             }
-            window.set_background_appearance(theme::window_material(match backdrop {
-                BackdropPref::Mica => WindowBackgroundAppearance::MicaBackdrop,
-                BackdropPref::MicaAlt => WindowBackgroundAppearance::MicaAltBackdrop,
-                BackdropPref::Acrylic => WindowBackgroundAppearance::Blurred,
-                // opaque surface painted by the palette; keep Mica under it so a switch back is instant
-                BackdropPref::Solid => WindowBackgroundAppearance::MicaBackdrop,
-                // The glass is a second DirectComposition target behind the scene, so the scene must become see-through, but only once the
-                // engine has drawn (`check_glass` does that): until then, and for good if the engine gives up, the window has Mica.
-                BackdropPref::Glass => WindowBackgroundAppearance::MicaBackdrop,
-            }));
-            if backdrop == BackdropPref::Glass {
+            window.set_background_appearance(if aero {
+                // Windows 7 Aero on macOS: AppKit's behind-window blur is the glass; the palette and
+                // the header sheen tint it, and the desktop shows through the clear window.
+                WindowBackgroundAppearance::Blurred
+            } else {
+                theme::window_material(match backdrop {
+                    BackdropPref::Mica => WindowBackgroundAppearance::MicaBackdrop,
+                    BackdropPref::MicaAlt => WindowBackgroundAppearance::MicaAltBackdrop,
+                    BackdropPref::Acrylic => WindowBackgroundAppearance::Blurred,
+                    // opaque surface painted by the palette; keep Mica under it so a switch back is instant
+                    BackdropPref::Solid => WindowBackgroundAppearance::MicaBackdrop,
+                    // The glass is a second DirectComposition target behind the scene, so the scene must become see-through, but only once the
+                    // engine has drawn (`check_glass` does that): until then, and for good if the engine gives up, the window has Mica.
+                    BackdropPref::Glass => WindowBackgroundAppearance::MicaBackdrop,
+                })
+            });
+            #[cfg(target_os = "macos")]
+            {
+                // native traffic lights give way to our Windows 7 caption buttons on the glass header
+                let hwnd = Self::hwnd(window).unwrap_or(0);
+                rf_win::window::set_traffic_lights_visible(hwnd, !aero);
+                rf_win::window::set_content_corner_radius(hwnd, if aero { 8.0 } else { 0.0 });
+                rf_win::window::set_titlebar_separator(hwnd, !aero);
+            }
+            if !aero && backdrop == BackdropPref::Glass {
                 self.start_glass(p.dark, window, cx);
+            }
+        }
+        // the blur of the Aero glass (the material's own is 30): the setting moves it
+        #[cfg(target_os = "macos")]
+        if aero {
+            let blur = crate::settings::aero_blur();
+            if self.blur_applied != Some(blur) {
+                // the backdrop layer exists only after the window has drawn: keep asking
+                // until one of the blur's filters was really found and set
+                let hwnd = Self::hwnd(window).unwrap_or(0);
+                if rf_win::window::set_backdrop_blur(hwnd, f64::from(blur) * 0.6) {
+                    self.blur_applied = Some(blur);
+                }
             }
         }
         // the theme changed: the glass changes its tint
@@ -4259,6 +4912,59 @@ impl Render for Workspace {
                     .into_any_element(),
             );
         }
+        if p.aero7 {
+            // Windows 7 Aero glass: a soft wash over the header (the title bar and the
+            // navigation row) and a stronger gloss on the title bar itself, over the blurred
+            // desktop the window's background lets through.
+            let (wash_top, wash_bottom, gloss_top, gloss_bottom, edge) = if p.dark {
+                (
+                    hsla_deg(210., 0.50, 0.80, 0.10),
+                    hsla_deg(210., 0.45, 0.58, 0.03),
+                    hsla_deg(0., 0., 1., 0.12),
+                    hsla_deg(0., 0., 1., 0.02),
+                    hsla_deg(210., 0.42, 0.90, 0.12),
+                )
+            } else {
+                (
+                    hsla_deg(209., 0.72, 0.98, 0.34),
+                    hsla_deg(210., 0.55, 0.88, 0.08),
+                    hsla_deg(0., 0., 1., 0.38),
+                    hsla_deg(0., 0., 1., 0.03),
+                    hsla_deg(210., 0.50, 0.34, 0.24),
+                )
+            };
+            backdrop_layers.push(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(p.titlebar_h() + px(48.))
+                    .bg(linear_gradient(180., linear_color_stop(wash_top, 0.0), linear_color_stop(wash_bottom, 1.0)))
+                    .into_any_element(),
+            );
+            backdrop_layers.push(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(p.titlebar_h())
+                    .rounded_t(px(8.))
+                    .bg(linear_gradient(180., linear_color_stop(gloss_top, 0.0), linear_color_stop(gloss_bottom, 1.0)))
+                    .into_any_element(),
+            );
+            backdrop_layers.push(
+                div()
+                    .absolute()
+                    .top(p.titlebar_h())
+                    .left_0()
+                    .right_0()
+                    .h(px(1.))
+                    .bg(edge)
+                    .into_any_element(),
+            );
+        }
         let frame_key = (p.dark, window.appearance());
         if self.frame_dark != Some(frame_key) {
             self.frame_dark = Some(frame_key);
@@ -4275,28 +4981,34 @@ impl Render for Workspace {
         self.tab_lens = glass_on;
         self.tab_lens_claimed = false;
         self.plus_lens_claimed = false;
-        let titlebar = self.render_titlebar(&p, cx);
+        let titlebar = self.render_titlebar(&p, window, cx);
         self.tab_lens = false;
+        #[cfg(target_os = "macos")]
+        let aero_captions = p.aero7.then(|| self.render_aero_captions(&p, window, cx));
+        #[cfg(not(target_os = "macos"))]
+        let aero_captions: Option<AnyElement> = None;
         let strip_frame = crate::glass::StripFrame { on_screen: true, tab_claimed: self.tab_lens_claimed, plus_claimed: self.plus_lens_claimed };
         let toolbar = self.render_toolbar(&p, window, cx);
-        let commandbar = self.render_commandbar(&p, cx);
         let filter_strip = self.render_filter_bar(&p, window, cx);
         // the command bar acts on folder contents: not on Home, Settings, the Recycle Bin…
         let show_commandbar = matches!(self.active_tab().read(cx).location(), Location::Path(_) | Location::Search { .. } | Location::Library { .. } | Location::Tag(_) | Location::Shell { .. });
+        let commandbar = (show_commandbar && show_toolbar).then(|| self.render_commandbar(&p, cx).into_any_element());
+        // Windows 7 Aero: the command bar is a full-width glass strip under the header, outside the
+        // content card (like Explorer / the Open dialog); the classic look keeps it in the card.
+        let (aero_commandbar, card_commandbar) = if p.aero7 { (commandbar, None) } else { (None, commandbar) };
         // Adaptive layout (as Files does): a narrow window gives the list its room first by
         // hiding the preview, then the sidebar. The settings themselves are not changed.
         const LIST_MIN: f32 = 380.;
         let side_w = if self.sidebar_rail { RAIL_W } else { self.sidebar_w };
-        let show_sidebar = self.sidebar_open && self.compact.is_none() && self.viewport_w >= side_w + LIST_MIN;
+        // Three rounded cards in a row (sidebar, file list, preview) with outer margins and a gap.
+        let show_sidebar = self.sidebar_open && self.compact.is_none() && self.viewport_w >= 2. * CARD_MARGIN + side_w + CARD_GAP + LIST_MIN;
         // (at the right this is the old rule, `viewport_w >= preview_w + LIST_MIN + sidebar`; at the bottom the height decides)
         let preview_bottom = self.preview_at_bottom(cx);
-        let side_used = if show_sidebar { side_w } else { 0. };
-        // The content card keeps its outer margin on both sides when there is no sidebar.
-        let left_inset = if self.compact.is_none() && !show_sidebar { 8. } else { 0. };
-        let content_side_used = side_used + left_inset;
+        // room the sidebar card and the gap after it take out of the padded row
+        let reserved_w = if show_sidebar { side_w + CARD_GAP } else { 0. };
         // (the height and the split's shape matter only to the bottom position: the right one reads nothing else)
         let (viewport_h, preview_stacked) = if preview_bottom { (f32::from(window.viewport_size().height), self.preview_stacked(cx)) } else { (0., false) };
-        let room_for_preview = self.preview_room(preview_bottom, preview_stacked, content_side_used, viewport_h);
+        let room_for_preview = self.preview_room(preview_bottom, preview_stacked, reserved_w, viewport_h);
         // Lenses (the selection pills of the sidebar and of the settings list) exist only while this window shows glass. The sidebar's
         // selected row claims its lens while it is built; a frame without a claim (no selected row, hidden sidebar, the rail) takes it
         // out. The settings lens belongs to the focused pane when that shows Settings: a split tab with Settings in both panes would
@@ -4307,6 +5019,16 @@ impl Render for Workspace {
         self.ensure_side_tree(window, cx);
         let sidebar = show_sidebar.then(|| self.render_sidebar(&p, cx));
         self.sidebar_lens = false;
+        // A split gets a sidebar for each pane, when the window has room for two: the second one
+        // highlights and drives the right pane (a press in it makes that pane the active one).
+        let split = self.tabs[self.active].right.is_some();
+        let stacked = !cx.global::<crate::settings::Settings>().dual_pane_vertical;
+        let sidebar_right = (show_sidebar && split && !stacked && self.viewport_w >= 2. * CARD_MARGIN + side_w * 2. + CARD_GAP * 2. + LIST_MIN).then(|| {
+            self.sidebar_drawn_for = Some(true);
+            let s = self.render_sidebar(&p, cx);
+            self.sidebar_drawn_for = None;
+            s.into_any_element()
+        });
         let plan = crate::glass::lens_plan(
             glass_on,
             show_sidebar && !self.sidebar_rail,
@@ -4366,10 +5088,9 @@ impl Render for Workspace {
                 .w(px(full_w))
                 // (the sidebar inside keeps its full width while the panel's own width moves: nothing in it is laid out anew)
                 .overflow_hidden()
-                .bg(self.rail_peek_bg.unwrap_or(Hsla { a: 1., ..p.content_bg }))
-                .border_r_1()
-                .border_color(p.border)
-                .rounded_r(theme::RADIUS)
+                // (the peek is the sidebar card coming out of the rail: same surface and rounded corners)
+                .bg(theme::side_card_bg(&p))
+                .rounded(theme::CARD_RADIUS)
                 .shadow_lg()
                 .on_hover(cx.listener(|this, h: &bool, _, cx| {
                     this.rail_peek[1] = *h;
@@ -4393,8 +5114,8 @@ impl Render for Workspace {
                 )
                 .into_any_element()
         });
-        // (the status bar is the content panel's: the window less the sidebar when it is shown, and the panel's margin)
-        let strip_bar_w = (surface == crate::transfer_view::Surface::Strip).then(|| (f32::from(window.viewport_size().width) - content_side_used - 10.0).max(0.0));
+        // (the status bar is the content panel's: the window less the card margins, the sidebar card and the panel's padding)
+        let strip_bar_w = (surface == crate::transfer_view::Surface::Strip).then(|| (f32::from(window.viewport_size().width) - reserved_w - 2. * CARD_MARGIN - 10.0).max(0.0));
         let cards = (surface == crate::transfer_view::Surface::Card)
             .then(|| crate::transfer_view::cards(&self.ops, &p, if show_statusbar { 44.0 } else { 12.0 }, cx))
             .flatten();
@@ -4431,7 +5152,7 @@ impl Render for Workspace {
                 .text_xs()
                 .text_color(p.text_secondary)
                 .child(Icon::new(L::Star).size(px(12.)).text_color(p.accent))
-                .child(div().flex_1().child(t!("Brysk işinize yarıyor mu? GitHub'da bir yıldız, başkalarının da bulmasına yardım eder.")))
+                .child(div().flex_1().child(t!("Çanta işinize yarıyor mu? GitHub'da bir yıldız, başkalarının da bulmasına yardım eder.")))
                 .child(action("star-yes", t!("Yıldız ver"), true))
                 .child(action("star-no", t!("Bir daha gösterme"), false))
         });
@@ -4481,7 +5202,7 @@ impl Render for Workspace {
                 .child(action("coffee-no", t!("Bir daha gösterme"), 2))
         });
         // Taskbar title follows the active folder.
-        let title = format!("{} — Brysk", self.active_tab().read(cx).title(cx));
+        let title = format!("{} — Çanta", self.active_tab().read(cx).title(cx));
         if title != self.last_title {
             window.set_window_title(&title);
             self.last_title = title;
@@ -4564,6 +5285,22 @@ impl Render for Workspace {
                         crate::settings::update_live(cx, |s| s.dual_pane_split = share);
                     }
                 });
+                // the right pane's sidebar sits on ITS left, like the window's sidebar on the left pane's
+                let sidebar_right = sidebar_right.map(|s| {
+                    div()
+                        .id("sidebar-slot-right")
+                        .w(px(side_w))
+                        .h_full()
+                        .flex_shrink_0()
+                        .relative()
+                        .rounded(theme::CARD_RADIUS)
+                        .bg(theme::side_card_bg(&p))
+                        .overflow_hidden()
+                        // a press here acts on the right pane
+                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.set_active_pane(true, cx)))
+                        .child(s)
+                        .into_any_element()
+                });
                 if side_by_side {
                     h_flex()
                         .size_full()
@@ -4571,6 +5308,7 @@ impl Render for Workspace {
                         .on_drag_move(follow)
                         .child(left)
                         .child(div().flex_none().w(px(1.)).h_full().bg(p.divider))
+                        .children(sidebar_right)
                         .child(right)
                         .child(handle)
                         .into_any_element()
@@ -4650,6 +5388,10 @@ impl Render for Workspace {
                         }),
                 )
         });
+        // Each pane lives in its own rounded card: the sidebar and the preview share one surface, the
+        // file list card is a tone lighter; no card has a border.
+        let side_bg = theme::side_card_bg(&p);
+        let list_bg = theme::list_card_bg(&p);
         let preview = if pane_shown && !preview_bottom {
             let target = self.active_tab().read(cx).preview_target();
             self.preview.update(cx, |pv, cx| pv.set_target(target, cx));
@@ -4659,16 +5401,21 @@ impl Render for Workspace {
                     .flex_shrink_0()
                     .h_full()
                     .relative()
-                    .border_l_1()
-                    .border_color(p.divider)
-                    .child(self.preview.clone())
+                    .child(
+                        div()
+                            .size_full()
+                            .rounded(theme::CARD_RADIUS)
+                            .bg(side_bg)
+                            .overflow_hidden()
+                            .child(self.preview.clone()),
+                    )
                     .child(resize_handle("preview-resize", ResizePreview, true)),
             )
         } else {
             None
         };
-        let bottom_pane = self.preview_bottom_pane(preview_dock::BottomFrame { bottom: preview_bottom, shown: pane_shown, stacked: preview_stacked, side_w: content_side_used, viewport_h }, &p, cx);
-        // the file list's slot, and the row that holds it with the shelf and the preview pane (at the right, or under them)
+        let bottom_pane = self.preview_bottom_pane(preview_dock::BottomFrame { bottom: preview_bottom, shown: pane_shown, stacked: preview_stacked, side_w: reserved_w, viewport_h }, &p, cx);
+        // the file list's slot and the row that holds it with the shelf
         let list_slot = div()
             .flex_1()
             .min_w_0()
@@ -4678,10 +5425,122 @@ impl Render for Workspace {
             .drag_over::<TabDrag>(move |s, _, _, _| s.bg(p.selection))
             .on_drop(cx.listener(|this, d: &TabDrag, window, cx| this.detach_tab(d.ix, window, cx)))
             .child(content);
-        let main_row: AnyElement = if preview_bottom {
-            self.preview_bottom_row(list_slot, shelf, bottom_pane, cx)
-        } else {
-            h_flex().flex_1().min_h_0().child(list_slot).children(shelf).children(preview).into_any_element()
+        // At the bottom position the pane card sits under the list card; measure the split area
+        // (the list area plus the pane) like the old single-card row did.
+        let list_row = {
+            let (area, pane_h) = self.preview_dock.bottom_measure();
+            let me = cx.entity().downgrade();
+            let bottom = preview_bottom;
+            h_flex()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(list_slot)
+                .children(shelf)
+                .when(bottom, |d| {
+                    d.child(
+                        canvas(
+                            move |bounds, _, cx| {
+                                let h = f32::from(bounds.size.height) + pane_h.get();
+                                if (area.replace(h) - h).abs() > 0.5 {
+                                    let _ = me.update(cx, |_, cx| cx.notify());
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                })
+        };
+        let content_card = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .rounded(theme::CARD_RADIUS)
+            .bg(list_bg)
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .children(card_commandbar)
+            .children(filter_strip)
+            .child(list_row)
+            // the floating card of a running operation (Settings → Aktarım ilerlemesi → Yüzen kart)
+            .children(cards)
+            .children(star_strip)
+            .children(donate_strip)
+            // the terminal panel sits above the status bar, full width
+            .children(self.terminal.clone())
+            .when(show_statusbar, |d| d.child(status))
+            .children(picker_footer);
+        let sidebar_slot = sidebar.map(|s| {
+            div()
+                .id("sidebar-slot")
+                .w(px(side_w))
+                .h_full()
+                .relative()
+                .flex_shrink_0()
+                // with a split, a press here acts on the left pane
+                .when(split, |d| d.on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.set_active_pane(false, cx))))
+                .child(
+                    div()
+                        .relative()
+                        .size_full()
+                        .rounded(theme::CARD_RADIUS)
+                        .bg(side_bg)
+                        .overflow_hidden()
+                        .child(s)
+                        .child(resize_handle("sidebar-resize", ResizeSidebar, false)),
+                )
+                // on the rail, hovering opens the full sidebar over the content
+                .on_hover(cx.listener(|this, h: &bool, window, cx| {
+                    if this.sidebar_rail && this.rail_peek[0] != *h {
+                        if *h && !this.rail_peek[1] {
+                            // before the sidebar covers it: a column near the rail's
+                            // left edge, clear of the icons
+                            let s = window.scale_factor();
+                            let height = f32::from(window.viewport_size().height);
+                            let at = |v: f32| (v * s) as i32;
+                            // (over glass the screen shows the desktop behind the window, not the window's tint)
+                            this.rail_peek_bg = rf_win::window::screen_color(crate::look::window::hwnd_of(window), at(3.), at(110.), at(height - 60.))
+                                .filter(|_| this.glass_hwnd == 0)
+                                .map(|[r, g, b]| Hsla::from(gpui_kit::rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b))));
+                        }
+                        this.rail_peek[0] = *h;
+                        cx.notify();
+                    }
+                }))
+                // drawn after the list and the preview, so it lies over them
+                .children(peek.map(|d| deferred(d).with_priority(1)))
+        });
+        let cards_row = {
+            let row = h_flex()
+                .id("workspace-cards")
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                // the outer air around the cards and the gap between them
+                .px(px(CARD_MARGIN))
+                .pt(px(CARD_MARGIN))
+                .pb(px(CARD_MARGIN))
+                .gap(px(CARD_GAP))
+                .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizePreview>, _, cx| {
+                    // the preview card's right edge is CARD_MARGIN in from the row's right edge
+                    let w = f32::from(e.bounds.right() - e.event.position.x) - CARD_MARGIN;
+                    this.set_pane_width(false, w, cx);
+                }))
+                .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizeSidebar>, _, cx| {
+                    // the sidebar card starts CARD_MARGIN in from the row's left edge
+                    let w = f32::from(e.event.position.x - e.bounds.left()) - CARD_MARGIN;
+                    this.set_pane_width(true, w, cx);
+                }))
+                .children(sidebar_slot);
+            let row = if preview_bottom {
+                row.child(self.preview_bottom_row(content_card, bottom_pane, cx))
+            } else {
+                row.child(content_card).children(preview)
+            };
+            row.into_any_element()
         };
 
         v_flex()
@@ -4825,6 +5684,7 @@ impl Render for Workspace {
                 crate::settings::update(cx, |s| s.sidebar_open = v);
             }))
             .on_action(cx.listener(|this, _: &ToggleDualPane, window, cx| this.toggle_dual_pane(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| this.toggle_terminal(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleShelf, _, cx| this.toggle_shelf(cx)))
             .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| window.toggle_fullscreen()))
             .on_action(cx.listener(|this, _: &ToggleAlwaysOnTop, window, _| this.toggle_always_on_top(window)))
@@ -4866,79 +5726,31 @@ impl Render for Workspace {
             .children(backdrop_layers)
             .child(titlebar)
             .child(toolbar)
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizePreview>, _, cx| {
-                        // the content card ends 8 px (mr_2) before the row's right edge
-                        // mr_2 (8 px) + the card's 1 px border
-                        let w = f32::from(e.bounds.right() - e.event.position.x) - 9.;
-                        this.set_pane_width(false, w, cx);
-                    }))
-                    .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizeSidebar>, _, cx| {
-                        let w = f32::from(e.event.position.x - e.bounds.left());
-                        this.set_pane_width(true, w, cx);
-                    }))
-                    .children(sidebar.map(|s| {
-                        div()
-                            .id("sidebar-slot")
-                            .h_full()
-                            .relative()
-                            .flex_shrink_0()
-                            .child(s)
-                            .child(resize_handle("sidebar-resize", ResizeSidebar, false))
-                            // on the rail, hovering opens the full sidebar over the content
-                            .on_hover(cx.listener(|this, h: &bool, window, cx| {
-                                if this.sidebar_rail && this.rail_peek[0] != *h {
-                                    if *h && !this.rail_peek[1] {
-                                        // before the sidebar covers it: a column near the rail's
-                                        // left edge, clear of the icons
-                                        let s = window.scale_factor();
-                                        let height = f32::from(window.viewport_size().height);
-                                        let at = |v: f32| (v * s) as i32;
-                                        // (over glass the screen shows the desktop behind the window, not the window's tint)
-                                        this.rail_peek_bg = rf_win::window::screen_color(crate::look::window::hwnd_of(window), at(3.), at(110.), at(height - 60.))
-                                            .filter(|_| this.glass_hwnd == 0)
-                                            .map(|[r, g, b]| Hsla::from(gpui_kit::rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b))));
-                                    }
-                                    this.rail_peek[0] = *h;
-                                    cx.notify();
-                                }
-                            }))
-                            // drawn after the list and the preview, so it lies over them
-                            .children(peek.map(|d| deferred(d).with_priority(1)))
-                    }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .mr_2()
-                            .when(left_inset > 0., |d| d.ml_2())
-                            .rounded(theme::RADIUS)
-                            .bg(p.content_bg)
-                            .border_1()
-                            .border_color(p.border)
-                            .overflow_hidden()
-                            .flex()
-                            .flex_col()
-                            .when(show_commandbar && show_toolbar, |d| d.child(commandbar))
-                            .children(filter_strip)
-                            .child(main_row)
-                            // the floating card of a running operation (Settings → Aktarım ilerlemesi → Yüzen kart)
-                            .children(cards)
-                            .children(star_strip)
-                            .children(donate_strip)
-                            .when(show_statusbar, |d| d.child(status))
-                            .children(picker_footer),
-                    ),
-            )
-            .child(div().h(px(8.)))
+            .children(aero_commandbar)
+            .child(cards_row)
+            // Windows 7 Aero: the glass rim around the window and the caption buttons on the
+            // header, over the content but under the flyouts and dialogs below.
+            .children(p.aero7.then(|| {
+                let outer = if p.dark { hsla_deg(210., 0.45, 0.88, 0.30) } else { hsla_deg(214., 0.48, 0.26, 0.62) };
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(8.))
+                    .border_2()
+                    .border_color(outer)
+                    .into_any_element()
+            }))
+            .children(aero_captions)
             // Last children = painted on top.
-            .children(crate::status_center::render_flyout(&self.ops, &p, theme::TITLEBAR_H + px(44.), cx))
+            .children(crate::status_center::render_flyout(&self.ops, &p, p.titlebar_h() + px(44.), cx))
             .children(crate::status_center::update_toast(&p, self.picker.is_some()))
             .children(quick_look_layer)
+            // the transfer dialog (a setting): every running transfer in one Win7-style panel
+            .children(
+                (self.picker.is_none() && cx.global::<crate::settings::Settings>().transfer_progress == crate::settings::TransferProgress::Dialog)
+                    .then(|| crate::transfer_view::dialog(&self.ops, &p, cx))
+                    .flatten(),
+            )
             .children(self.palette.clone())
             .children(crate::fluent_menu::current(window, cx))
             .children(crate::prompt::current(window, cx))
